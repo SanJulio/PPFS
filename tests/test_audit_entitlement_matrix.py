@@ -6,7 +6,9 @@ lock reconciliation on the very first request, the forecast horizon on
 every surface that has one, Pro-gated create vs edit routes, Plan wording,
 and what /billing/success does before any webhook arrives.
 """
+import json
 import re
+import urllib.parse
 import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -244,36 +246,74 @@ def _paid_session(customer, user_id):
          "customer": customer, "subscription": "sub_audit", "metadata": {"user_id": str(user_id)}}, None)
 
 
-@pytest.mark.xfail(strict=True, reason="F-20: /billing/success says 'You're now on Pro!' but the resolver ignores is_pro - user stays on old tier until the webhook")
+def _billing_row(db_conn, uid):
+    return tuple(db_conn.execute("SELECT is_pro, stripe_customer_id, stripe_subscription_status FROM users WHERE id=?",
+                                 (uid,)).fetchone())
+
+
 @pytest.mark.parametrize("tier", ["basic", "legacy_free"])
 def test_billing_success_message_matches_plan(app, db_conn, tier_user, tier):
+    """F-20 regression: used to say "You're now on Pro!" while the user was still
+    on their old tier until the webhook landed."""
     uid, c = tier_user(tier)
     with patch.object(stripe.checkout.Session, "retrieve", return_value=_paid_session("cus_audit_1", uid)):
         r = _get(app, c, "/billing/success?session_id=cs_test_audit")
-    claims_pro = "now+on+Pro" in r.headers["Location"] or "now on Pro" in r.headers["Location"]
-    body = _get(app, c, "/settings").get_data(as_text=True)
-    assert not claims_pro or "You&#39;re on Spendara Pro" in body or "You're on Spendara Pro" in body
+    loc = urllib.parse.unquote_plus(r.headers["Location"])
+    assert "Payment received, activating Pro." in loc and "now on Pro" not in loc
+    # follow the redirect: the message is shown, and the plan isn't claimed as Pro yet
+    body = _get(app, c, r.headers["Location"].replace("http://localhost", "")).get_data(as_text=True)
+    assert "Payment received, activating Pro." in body
+    assert "You&#39;re on Spendara Pro" not in body and "You're on Spendara Pro" not in body
 
 
 @pytest.mark.parametrize("tier", ["basic", "legacy_free"])
-def test_billing_success_does_not_grant_pro_without_webhook(app, db_conn, tier_user, tier):
-    """With the resolver active, Pro features are NOT available after the
-    redirect until a webhook writes stripe_subscription_status (documents the
-    user-visible gap behind F-20)."""
+def test_billing_success_writes_nothing(app, db_conn, tier_user, tier):
+    """The webhook is the only writer of entitlement: the success page leaves the
+    row exactly as it was and grants no Pro feature."""
     uid, c = tier_user(tier)
+    before = _billing_row(db_conn, uid)
     with patch.object(stripe.checkout.Session, "retrieve", return_value=_paid_session("cus_audit_2", uid)):
         _get(app, c, "/billing/success?session_id=cs_test_audit")
     _post(app, c, "/settings/add-future-event", CREATE["future_events"][1])
     assert db_conn.execute("SELECT COUNT(*) FROM future_events WHERE user_id=?", (uid,)).fetchone()[0] == 0
-    row = db_conn.execute("SELECT is_pro, stripe_customer_id, stripe_subscription_status FROM users WHERE id=?", (uid,)).fetchone()
-    assert tuple(row) == (1, "cus_audit_2", None)
+    assert _billing_row(db_conn, uid) == before
 
 
-@pytest.mark.xfail(strict=True, reason="F-21: /billing/success does not check the checkout session belongs to the current user")
 def test_billing_success_rejects_another_users_session(app, db_conn, tier_user):
+    """F-21 regression: any signed-in user could open another user's session_id
+    and take over their stripe_customer_id and is_pro."""
     payer, _ = tier_user("basic")
     other, c_other = tier_user("basic")
+    before = _billing_row(db_conn, other)
     with patch.object(stripe.checkout.Session, "retrieve", return_value=_paid_session("cus_payer", payer)):
-        _get(app, c_other, "/billing/success?session_id=cs_test_audit")
-    row = db_conn.execute("SELECT is_pro, stripe_customer_id FROM users WHERE id=?", (other,)).fetchone()
-    assert tuple(row) == (0, None), f"non-paying account took over the payer's Stripe customer: {tuple(row)}"
+        r = _get(app, c_other, "/billing/success?session_id=cs_test_audit")
+    assert _billing_row(db_conn, other) == before, "non-paying account took over the payer's Stripe customer"
+    loc = urllib.parse.unquote_plus(r.headers["Location"])
+    assert "activating Pro" not in loc and "couldn't confirm" in loc
+
+
+@pytest.mark.parametrize("session", [
+    {"client_reference_id": "{uid}"},                       # client_reference_id alone is accepted
+    {"metadata": {"user_id": "{uid}"}, "payment_status": "unpaid"},   # owned but unpaid
+    {"metadata": {}},                                        # no owner at all
+])
+def test_billing_success_ownership_and_payment_cases(app, db_conn, tier_user, session):
+    uid, c = tier_user("basic")
+    raw = {"id": "cs_test_audit", "object": "checkout.session", "payment_status": "paid", "status": "complete",
+           "customer": "cus_x", "subscription": "sub_x", "metadata": {}}
+    raw.update(json.loads(json.dumps(session).replace("{uid}", str(uid))))
+    before = _billing_row(db_conn, uid)
+    with patch.object(stripe.checkout.Session, "retrieve", return_value=stripe.checkout.Session.construct_from(raw, None)):
+        r = _get(app, c, "/billing/success?session_id=cs_test_audit")
+    loc = urllib.parse.unquote_plus(r.headers["Location"])
+    owned_and_paid = raw.get("client_reference_id") == str(uid) and raw["payment_status"] == "paid"
+    assert ("activating Pro" in loc) == owned_and_paid, loc
+    assert _billing_row(db_conn, uid) == before
+
+
+def test_billing_success_stripe_error_writes_nothing(app, db_conn, tier_user):
+    uid, c = tier_user("basic")
+    before = _billing_row(db_conn, uid)
+    with patch.object(stripe.checkout.Session, "retrieve", side_effect=stripe.InvalidRequestError("No such session", "id")):
+        r = _get(app, c, "/billing/success?session_id=cs_bogus")
+    assert r.status_code == 302 and _billing_row(db_conn, uid) == before

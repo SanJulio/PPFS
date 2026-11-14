@@ -228,13 +228,24 @@ def test_active_status_without_period_end_is_rejected_not_committed(client, db_c
     assert resp.status_code == 500 and not processed(db_conn, ev["id"])
 
 
-# ── F-21 impact: a hijacked customer id and the update webhook ───────────────
-@pytest.mark.xfail(strict=True, reason="F-21: two rows sharing a stripe_customer_id -> renewal/cancel webhook applied to whichever row SELECT returns first")
-def test_shared_customer_id_webhook_reaches_the_payer(client, db_conn, user):
+# ── F-21 regression, end to end: hijack attempt, then the payer's webhook ────
+def test_hijacked_session_then_cancel_webhook_reaches_the_payer(app, client, db_conn, user):
+    """Before F-21 was fixed, /billing/success copied the payer's customer id onto
+    the hijacker's row, so the payer's later cancellation landed on the hijacker
+    (webhook looks users up by stripe_customer_id). Now the success page writes
+    nothing, so there is only one row with that customer id."""
     hijacker = user(customer=None)                              # older account (lower id)
     payer = user(customer="cus_shared", status="active")
-    # what /billing/success?session_id=<payer's session> writes for the hijacker (see F-21)
-    db_conn.execute("UPDATE users SET is_pro=1, stripe_customer_id='cus_shared' WHERE id=?", (hijacker,))
+    hc = app.test_client()
+    with hc.session_transaction() as s:
+        s["_user_id"], s["_fresh"] = str(hijacker), True
+    paid = stripe.checkout.Session.construct_from(
+        {"id": "cs_payer", "object": "checkout.session", "payment_status": "paid", "status": "complete",
+         "customer": "cus_shared", "subscription": "sub_audit", "metadata": {"user_id": str(payer)}}, None)
+    with patch.object(stripe.checkout.Session, "retrieve", return_value=paid), app.app_context():
+        hc.get("/billing/success?session_id=cs_payer")
+    assert db_conn.execute("SELECT COUNT(*) FROM users WHERE stripe_customer_id='cus_shared'").fetchone()[0] == 1
+
     resp, _ = post(client, _event("customer.subscription.updated", sub_obj("cus_shared", cancel_at_period_end=True, cancel_at=FUTURE)),
                    live_sub("active", "cus_shared", cancel_at_period_end=True, cancel_at=FUTURE))
     assert resp.status_code == 200

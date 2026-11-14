@@ -7870,36 +7870,45 @@ def billing_upgrade():
 
 
 # --- BILLING SUCCESS ---
-# User lands here after successful Stripe payment
-# We verify the session directly here so is_pro=1 is set immediately (no webhook race condition)
-# The webhook still fires later and is a reliable backup
+# User lands here after a successful Stripe payment.
+# Writes nothing. The Stripe webhook (checkout.session.completed) is the only
+# writer of entitlement and stripe_customer_id - this page only checks the
+# session belongs to the signed-in user and picks the message. Trusting the
+# session_id from the URL used to let anyone holding another user's ID take
+# over their customer record and Pro.
+def _checkout_session_owner_id(checkout_session):
+    """user_id from client_reference_id or metadata.user_id, else None.
+    StripeObject has no .get(), so use key access."""
+    def _key(obj, k):
+        try:
+            return obj[k]
+        except (KeyError, TypeError, AttributeError):
+            return None
+    for raw in (_key(checkout_session, "client_reference_id"),
+                _key(_key(checkout_session, "metadata"), "user_id")):
+        if raw not in (None, ""):
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 @app.get("/billing/success")
 @login_required
 def billing_success():
     session_id = request.args.get("session_id")
+    msg = "We couldn't confirm that checkout."
     if session_id:
         try:
             checkout_session = stripe.checkout.Session.retrieve(session_id)
-            if checkout_session.payment_status in ("paid", "no_payment_required"):
-                customer_id = checkout_session.customer
-                db = get_db()
-                cursor = db.cursor()
-                if USE_POSTGRES:
-                    cursor.execute(
-                        "UPDATE users SET is_pro = 1, stripe_customer_id = %s WHERE id = %s",
-                        (customer_id, current_user.id)
-                    )
-                else:
-                    cursor.execute(
-                        "UPDATE users SET is_pro = 1, stripe_customer_id = ? WHERE id = ?",
-                        (customer_id, current_user.id)
-                    )
-                db.commit()
-                cursor.close()
-                release_db(db)
+            if _checkout_session_owner_id(checkout_session) != current_user.id:
+                logger.warning(f"billing_success: session does not belong to user_id={current_user.id}")
+            elif checkout_session.payment_status in ("paid", "no_payment_required"):
+                msg = "Payment received, activating Pro."
         except Exception as e:
             logger.error(f"Billing success session retrieval error: {e}")
-    return redirect(url_for("settings", msg="You're now on Pro! Unlimited accounts unlocked."))
+    return redirect(url_for("settings", msg=msg))
 
 
 # --- MANAGE SUBSCRIPTION (Stripe Customer Portal) ---
