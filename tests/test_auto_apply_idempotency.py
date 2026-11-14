@@ -35,22 +35,23 @@ import datetime
 
 import pytest
 
+from tests.audit_clock import frozen_today
 from tests.conftest import csrf
 
 
-TODAY = datetime.date.today()
+# Frozen to a Wednesday. These tests anchor a bill's day-of-month to
+# TODAY.day so its nominal due date is exactly today; on a real Saturday or
+# Sunday shift_weekend_to_monday() would push it forward and break the setup,
+# so the suite used to skip itself at weekends. Freezing the clock makes it
+# run (and mean the same thing) on any real date.
+TODAY = datetime.date(2026, 11, 11)
 
 
 @pytest.fixture(autouse=True)
-def _skip_on_weekend():
-    # These tests anchor a bill's day-of-month to TODAY.day so its nominal
-    # due date is exactly today; shift_weekend_to_monday() would push a
-    # weekend nominal date forward, which would make it stop landing on
-    # "today" and break the setup entirely (unrelated to what's being
-    # tested here — see the CI weekend-shift flake fix elsewhere in this
-    # test suite for the same class of issue).
-    if TODAY.weekday() >= 5:
-        pytest.skip("bill-day arithmetic anchored to today needs a weekday to avoid shift_weekend_to_monday()")
+def _frozen_weekday():
+    assert TODAY.weekday() < 5
+    with frozen_today(TODAY):
+        yield
 
 
 def _iso(days_ago=0):
