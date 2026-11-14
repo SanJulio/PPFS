@@ -886,7 +886,7 @@ function renderSummary() {
       '<div class="d-flex justify-content-between align-items-center mb-2">' +
         '<div class="fw-bold d-flex align-items-center gap-2">' +
           '<span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:' + color + '"></span>' +
-          acc +
+          escHtml(acc) +
         '</div>' +
         '<span class="badge-soft' + (isNeg ? ' text-danger' : '') + '">' + (isNeg ? '⚠️ Risk' : '✅ Safe') + '</span>' +
       '</div>' +

@@ -87,7 +87,7 @@ JS_TRIGGERS = {
 }
 
 
-KNOWN = {"/forecast"}  # F-15
+KNOWN = set()  # was {"/forecast"} until F-15 was fixed
 
 
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
@@ -96,9 +96,9 @@ def test_no_stored_payload_executes(live_server, browser, poisoned_user, viewpor
     assert not executed, f"stored payload executed on: {executed}"
 
 
-@pytest.mark.xfail(strict=True, reason="F-15: forecast.html renderSummary() inserts account name into innerHTML unescaped (line 889)")
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
 def test_forecast_account_name_payload_does_not_execute(live_server, browser, poisoned_user, viewport):
+    """F-15 regression: renderSummary() used to put the account name into innerHTML raw."""
     executed = _sweep(live_server, browser, poisoned_user, viewport, ["/forecast"], triggers=False)
     assert not executed, f"stored payload executed on page load: {executed}"
 
