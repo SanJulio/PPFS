@@ -1879,7 +1879,6 @@ def home():
     _show_welcome = False
     try:
         if USE_POSTGRES:
-            _ob_cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed BOOLEAN DEFAULT FALSE")
             _ob_cur.execute("SELECT onboarding_dismissed, COALESCE(show_welcome_modal, 0) FROM users WHERE id = %s", (current_user.id,))
         else:
             _ob_cur.execute("SELECT onboarding_dismissed, COALESCE(show_welcome_modal, 0) FROM users WHERE id = ?", (current_user.id,))
@@ -1892,6 +1891,12 @@ def home():
             _ob_cur.execute(f"UPDATE users SET show_welcome_modal = 0 WHERE id = {_ph}", (current_user.id,))
         _ob_db.commit()
     except Exception:
+        # Roll back so the shared per-request connection isn't left aborted
+        # for the rest of home().
+        try:
+            _ob_db.rollback()
+        except Exception:
+            pass
         _ob_dismissed = False
         _show_welcome = False
     finally:
@@ -2044,12 +2049,15 @@ def onboarding_dismiss():
     db = get_db(); cursor = db.cursor()
     try:
         if USE_POSTGRES:
-            cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed BOOLEAN DEFAULT FALSE")
             cursor.execute("UPDATE users SET onboarding_dismissed = TRUE WHERE id = %s", (current_user.id,))
         else:
             cursor.execute("UPDATE users SET onboarding_dismissed = 1 WHERE id = ?", (current_user.id,))
         db.commit()
     except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         logger.debug(f"onboarding_dismiss error: {e}")
     finally:
         cursor.close(); release_db(db)

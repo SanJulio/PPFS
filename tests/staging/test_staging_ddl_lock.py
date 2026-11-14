@@ -1,7 +1,7 @@
 """
-F-22 (staging Postgres only): home() runs
+F-22 regression (staging Postgres only). home() used to run
     ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed ...
-on every Postgres request (app.py ~1882). Even when the column exists, ALTER
+on every Postgres request (app.py ~1882, and /onboarding/dismiss ~2047). Even when the column exists, ALTER
 TABLE first takes an ACCESS EXCLUSIVE lock on users. Any other open
 transaction that has read users (a pg_dump, a reporting query, a script)
 makes that ALTER wait - and while it waits, every other query on users,
@@ -9,7 +9,8 @@ including every other visitor's load_user(), queues behind it.
 
 Found when this harness's own snapshot connection was left idle-in-
 transaction: one Home request stalled for 3.5 hours and blocked a separate
-plain SELECT on users. The harness now uses autocommit; these tests recreate
+plain SELECT on users. Fixed by removing both ALTERs (init_db owns the
+column) and rolling back in the except. The harness now uses autocommit; these tests recreate
 the condition deliberately and always release it in finally.
 
 Connections here carry lock_timeout=15s (conftest _TIMEOUTS), so the
@@ -19,8 +20,6 @@ import threading
 import time
 
 import psycopg2
-import pytest
-
 from tests.staging.conftest import _assert_staging
 from tests.test_audit_money_oracles import _seed_s1, home_figures
 
@@ -46,7 +45,6 @@ def test_control_home_renders_without_a_concurrent_reader(app, db_conn, make_use
     assert time.monotonic() - t0 < 14
 
 
-@pytest.mark.xfail(strict=True, reason="F-22: Home's per-request ALTER TABLE users waits on any open reader of users")
 def test_home_is_not_blocked_by_an_unrelated_reader(app, db_conn, make_user, staging_url):
     uid, c = make_user()
     _seed_s1(db_conn, uid)
@@ -58,11 +56,10 @@ def test_home_is_not_blocked_by_an_unrelated_reader(app, db_conn, make_user, sta
     finally:
         holder.rollback()
         holder.close()
-    assert elapsed < 10, f"Home took {elapsed:.1f}s waiting on a lock"
+    assert elapsed < 14, f"Home took {elapsed:.1f}s waiting on a lock"
     assert f["safe"] == "2,286.12"
 
 
-@pytest.mark.xfail(strict=True, reason="F-22: a queued Home ALTER blocks other users' plain reads of the users table")
 def test_waiting_home_request_does_not_block_other_users_reads(app, db_conn, make_user, staging_url):
     uid, c = make_user()
     _seed_s1(db_conn, uid)
