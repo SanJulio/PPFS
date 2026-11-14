@@ -1371,7 +1371,9 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
 
     # Safe to spend = balance + income arriving in period − bills due in period
     safe_spending = max(0.0, spending_balance + future_income - spending_future_bills)
-    shortfall = max(0.0, spending_future_bills - spending_balance - future_income)
+    # Rounded to pennies so float noise at break-even (e.g. 1e-17) isn't a
+    # "shortfall of £0.00".
+    shortfall = round(max(0.0, spending_future_bills - spending_balance - future_income), 2)
     net_worth = spending_balance + savings_balance
 
     return {

@@ -331,20 +331,51 @@ def test_s5_figures_at_break_even(app, db_conn, make_user):
     assert re.search(r'id="future-bills-val"[^>]*>\s*£0\.30', h)
 
 
-@pytest.mark.xfail(strict=True, reason="F-19: End of cycle renders '£-0.00' in red at an exact break-even (float noise)")
 def test_s5_end_of_cycle_break_even_shows_zero(app, db_conn, make_user):
+    """F-19 regression: used to render '£-0.00' in red at an exact break-even (float noise)."""
     uid, c = make_user()
     _seed_s5(db_conn, uid, 0.30)
     with frozen_today(TODAY), app.app_context():
         h = c.get("/").get_data(as_text=True)
-    el = re.search(r'id="safe-eoc-val"[^>]*>([^<]*)', h)
-    assert el.group(1).strip() == "£0.00", el.group(0)
+    el = re.search(r'id="safe-eoc-val" class="([^"]*)"[^>]*>([^<]*)', h)
+    assert el.group(2).strip() == "£0.00", el.group(0)
+    assert "text-danger" not in el.group(1), "break-even is not a negative end of cycle"
 
 
-@pytest.mark.xfail(strict=True, reason="F-19: 'bills exceed your balance by £0.00' red banner shown whenever Safe to Spend < £1, even with no shortfall")
+def test_s5_end_of_cycle_negative_is_still_red(app, db_conn, make_user):
+    uid, c = make_user()
+    _seed_s5(db_conn, uid, 0.10)          # 0.10 - 0.30 = -0.20
+    with frozen_today(TODAY), app.app_context():
+        h = c.get("/").get_data(as_text=True)
+    el = re.search(r'id="safe-eoc-val" class="([^"]*)"[^>]*>([^<]*)', h)
+    assert el.group(2).strip() == "£-0.20" and "text-danger" in el.group(1), el.group(0)
+
+
 @pytest.mark.parametrize("balance", [0.30, 1.20])   # break-even ; 0.90 spare
 def test_s5_no_shortfall_banner_without_a_shortfall(app, db_conn, make_user, balance):
+    """F-19 regression: the red 'exceed ... by £0.00' banner used to show whenever
+    Safe to Spend < £1. With no shortfall it's now the amber 'tight' banner."""
     uid, c = make_user()
     _seed_s5(db_conn, uid, balance)
     text = _banner_text(app, c)
     assert "exceed your available balance" not in text, text[:160]
+    assert "Looking tight this month" in text, text[:160]
+
+
+def test_s5_real_shortfall_still_shows_red_banner(app, db_conn, make_user):
+    uid, c = make_user()
+    _seed_s5(db_conn, uid, 0.10)          # bills 0.30, balance 0.10 -> short by 0.20
+    text = _banner_text(app, c)
+    assert "exceed your available balance by £0.20" in text, text[:160]
+
+
+def test_s5_js_banner_and_eoc_use_rounded_checks(app, db_conn, make_user):
+    """The JS re-render path (_updateBanner / _applyOverviewData) must make the same
+    decisions as the Jinja path - checked on the shipped script, since pytest can't run it."""
+    uid, c = make_user()
+    _seed_s5(db_conn, uid, 0.30)
+    with frozen_today(TODAY), app.app_context():
+        h = c.get("/").get_data(as_text=True)
+    fn = h[h.index("function _updateBanner"):h.index("function _drpEsc")]
+    assert "safeSpending >= 1" not in fn and "Math.round((shortfall || 0) * 100) > 0" in fn
+    assert "Math.round((_ovSpendingBalance - _futureBillsSpending + _fi) * 100) / 100 + 0" in h
