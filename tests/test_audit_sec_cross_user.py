@@ -14,12 +14,13 @@ the existing conftest harness.
 import io
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
 from werkzeug.security import generate_password_hash
 
+from tests.audit_clock import frozen_today
 from tests.conftest import CSRF_TOKEN
 
 MARK = "XQ7"                 # appears in every name B owns
@@ -196,14 +197,10 @@ def _attacks():
     ]
 
 
-_F02 = pytest.mark.xfail(strict=True, reason="F-02: apply_auto_items() updates last_applied by id with no user_id filter")
-
-
 def _attack_params():
     out = []
     for path, kind, build in _attacks():
-        marks = [_F02] if path == "/auto-apply" else []
-        out.append(pytest.param(path, kind, build, marks=marks, id=f"{path}-{len(out)}"))
+        out.append(pytest.param(path, kind, build, id=f"{path}-{len(out)}"))
     return out
 
 
@@ -299,32 +296,62 @@ def test_export_data_contains_only_own_rows(attacker, victim):
     _assert_no_leak(body)
 
 
-# ── F-02 impact: attacker silently suppresses victim's due bill ──────────────
-def _recent_weekday(days_back_max=10):
-    from datetime import date
-    d = date.today()
-    for back in range(1, days_back_max + 1):
-        cand = d - timedelta(days=back)
-        if cand.weekday() < 5 and cand.month == d.month:
-            return cand
-    return None
+# ── F-02 regression: attacker can't suppress or apply victim's items ───────
+# Frozen to Wed 11 Nov 2026 with the bill due Mon 9 Nov, so this runs on any
+# real date (it used to skip when no earlier weekday existed this month).
+_F02_TODAY = date(2026, 11, 11)
+_F02_DUE = date(2026, 11, 9)
 
 
-@pytest.mark.xfail(strict=True, reason="F-02: cross-user /auto-apply erases victim's pending bill occurrence")
-def test_auto_apply_cannot_suppress_victim_pending_bill(app, attacker, victim, db_conn):
-    import app as app_mod
-    due = _recent_weekday()
-    if due is None:
-        pytest.skip("no weekday earlier this month to anchor a due bill")
+def _make_victim_bill_pending(db_conn, victim):
     db_conn.execute("UPDATE scheduled_expenses SET day=?, last_applied=? WHERE id=?",
-                    (due.day, (due - timedelta(days=31)).isoformat(), victim["bill"]))
-    with app.test_request_context():
-        pending_before = [i for i in app_mod.get_pending_auto_apply_items(victim["user_id"]) if i["type"] == "bill"]
+                    (_F02_DUE.day, (_F02_DUE - timedelta(days=31)).isoformat(), victim["bill"]))
+
+
+def _victim_pending_bills(app, victim):
+    import app as app_mod
+    with frozen_today(_F02_TODAY), app.test_request_context():
+        return [i for i in app_mod.get_pending_auto_apply_items(victim["user_id"]) if i["type"] == "bill"]
+
+
+def _attacker_posts_victim_bill(app, attacker, victim):
+    with frozen_today(_F02_TODAY), app.app_context():
+        return attacker["client"].post("/auto-apply", json={"csrf_token": CSRF_TOKEN, "items": [
+            {"type": "bill", "item_id": victim["bill"], "name": "x", "amount": -12.34,
+             "account": "Current", "due_date": _F02_DUE.isoformat()}]})
+
+
+def test_auto_apply_cannot_suppress_victim_pending_bill(app, attacker, victim, db_conn):
+    _make_victim_bill_pending(db_conn, victim)
+    pending_before = _victim_pending_bills(app, victim)
     assert pending_before, "precondition: victim has a pending bill"
+    _attacker_posts_victim_bill(app, attacker, victim)
+    assert _victim_pending_bills(app, victim) == pending_before, "victim's due bill vanished from their auto-apply queue"
 
-    attacker["client"].post("/auto-apply", json={"csrf_token": CSRF_TOKEN, "items": [
-        {"type": "bill", "item_id": victim["bill"], "name": "x", "amount": 0, "account": "Current", "due_date": "2026-01-01"}]})
 
-    with app.test_request_context():
-        pending_after = [i for i in app_mod.get_pending_auto_apply_items(victim["user_id"]) if i["type"] == "bill"]
-    assert pending_after == pending_before, "victim's due bill vanished from their auto-apply queue"
+def test_auto_apply_ignores_items_the_user_does_not_own(app, attacker, victim, db_conn):
+    """The unowned item is dropped entirely - no transaction, no balance move
+    on the attacker's side either."""
+    _make_victim_bill_pending(db_conn, victim)
+    uid = attacker["id"]
+    tx_before = db_conn.execute("SELECT COUNT(*) FROM transactions WHERE user_id=?", (uid,)).fetchone()[0]
+    bal_before = db_conn.execute("SELECT balance FROM accounts WHERE user_id=? AND name='Current'", (uid,)).fetchone()[0]
+    r = _attacker_posts_victim_bill(app, attacker, victim)
+    assert r.status_code == 200
+    assert db_conn.execute("SELECT COUNT(*) FROM transactions WHERE user_id=?", (uid,)).fetchone()[0] == tx_before
+    assert db_conn.execute("SELECT balance FROM accounts WHERE user_id=? AND name='Current'", (uid,)).fetchone()[0] == bal_before
+
+
+def test_auto_apply_still_applies_the_users_own_item(app, victim, db_conn):
+    """Positive control: the owner posting their own pending bill applies it."""
+    _make_victim_bill_pending(db_conn, victim)
+    (item,) = _victim_pending_bills(app, victim)
+    owner = app.test_client()
+    with owner.session_transaction() as s:
+        s["_user_id"] = str(victim["user_id"])
+        s["_fresh"] = True
+        s["csrf_token"] = CSRF_TOKEN
+    with frozen_today(_F02_TODAY), app.app_context():
+        r = owner.post("/auto-apply", json={"csrf_token": CSRF_TOKEN, "items": [item]})
+    assert r.status_code == 200
+    assert _victim_pending_bills(app, victim) == []

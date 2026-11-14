@@ -840,6 +840,26 @@ def _auto_apply_transaction_exists(user_id, due_date, name, amount, account):
     return row is not None
 
 
+def _filter_owned_auto_items(user_id, items):
+    """Keep only bill/income items whose item_id belongs to user_id."""
+    bill_ids = {i['item_id'] for i in items if i['type'] == 'bill'}
+    income_ids = {i['item_id'] for i in items if i['type'] == 'income'}
+    owned = {'bill': set(), 'income': set()}
+    ph = '%s' if USE_POSTGRES else '?'
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        for kind, table, ids in (('bill', 'scheduled_expenses', bill_ids), ('income', 'income', income_ids)):
+            for item_id in ids:
+                cursor.execute(f"SELECT 1 FROM {table} WHERE id = {ph} AND user_id = {ph}", (item_id, user_id))
+                if cursor.fetchone():
+                    owned[kind].add(item_id)
+    finally:
+        cursor.close()
+        release_db(db)
+    return [i for i in items if i['item_id'] in owned.get(i['type'], set())]
+
+
 def apply_auto_items(user_id, items):
     """Apply a list of pending items: insert transactions, update balances, update last_applied.
 
@@ -853,6 +873,9 @@ def apply_auto_items(user_id, items):
     from datetime import date as _date
 
     today_str = _date.today().isoformat()
+
+    # /auto-apply passes client-supplied item_ids — drop any the user doesn't own.
+    items = _filter_owned_auto_items(user_id, items)
 
     for item in items:
         try:
@@ -880,14 +903,14 @@ def apply_auto_items(user_id, items):
             cursor = db.cursor()
             for item_id in applied_bills:
                 if USE_POSTGRES:
-                    cursor.execute("UPDATE scheduled_expenses SET last_applied = %s WHERE id = %s", (today_str, item_id))
+                    cursor.execute("UPDATE scheduled_expenses SET last_applied = %s WHERE id = %s AND user_id = %s", (today_str, item_id, user_id))
                 else:
-                    cursor.execute("UPDATE scheduled_expenses SET last_applied = ? WHERE id = ?", (today_str, item_id))
+                    cursor.execute("UPDATE scheduled_expenses SET last_applied = ? WHERE id = ? AND user_id = ?", (today_str, item_id, user_id))
             for item_id in applied_income:
                 if USE_POSTGRES:
-                    cursor.execute("UPDATE income SET last_applied = %s WHERE id = %s", (today_str, item_id))
+                    cursor.execute("UPDATE income SET last_applied = %s WHERE id = %s AND user_id = %s", (today_str, item_id, user_id))
                 else:
-                    cursor.execute("UPDATE income SET last_applied = ? WHERE id = ?", (today_str, item_id))
+                    cursor.execute("UPDATE income SET last_applied = ? WHERE id = ? AND user_id = ?", (today_str, item_id, user_id))
             db.commit()
             cursor.close()
             release_db(db)
