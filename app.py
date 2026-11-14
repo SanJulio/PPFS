@@ -2756,7 +2756,7 @@ def bills_pay():
     release_db(db)
 
     if not row:
-        return redirect(url_for("bills", msg="Bill not found."))
+        return redirect(url_for("manage", tab="bills", msg="Bill not found."))
 
     bill = dict(zip(cols, row))
 

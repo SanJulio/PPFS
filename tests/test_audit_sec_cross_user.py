@@ -226,10 +226,18 @@ def test_attacker_cannot_modify_victim_rows(attacker, victim, db_conn, path, kin
         assert before[table] == after[table], f"{path}: victim's {table} rows changed"
 
 
-@pytest.mark.xfail(strict=True, reason="F-01: /flow/pay-bill redirects to non-existent endpoint 'bills' -> BuildError 500")
 def test_pay_bill_unknown_id_does_not_500(attacker):
+    """F-01 regression: used to redirect to a non-existent 'bills' endpoint (BuildError 500)."""
     resp = attacker["client"].post("/flow/pay-bill", data={"csrf_token": CSRF_TOKEN, "bill_id": "999999"})
-    assert resp.status_code < 500
+    assert resp.status_code == 302
+    assert "/manage" in resp.headers["Location"] and "tab=bills" in resp.headers["Location"]
+
+
+def test_pay_bill_victims_id_redirects_without_paying(attacker, victim, db_conn):
+    before = db_conn.execute("SELECT balance FROM accounts WHERE id=?", (victim["acc2"],)).fetchone()[0]
+    resp = attacker["client"].post("/flow/pay-bill", data={"csrf_token": CSRF_TOKEN, "bill_id": str(victim["bill"])})
+    assert resp.status_code == 302 and "msg=Bill+not+found" in resp.headers["Location"]
+    assert db_conn.execute("SELECT balance FROM accounts WHERE id=?", (victim["acc2"],)).fetchone()[0] == before
 
 
 def test_delete_account_with_victim_email_does_not_delete_victim(attacker, victim, db_conn):
