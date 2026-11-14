@@ -23,24 +23,25 @@ def _view_functions(app):
     return seen
 
 
-# Pre-existing per-request DDL outside F-22's scope, listed so a NEW one fails.
-# Reported as F-22b, not fixed in batch 1. The two ALTERs are the same lock
-# hazard as F-22; CREATE TABLE IF NOT EXISTS on an existing table is milder.
-KNOWN_OTHER = {
-    "settings_save_notifications": "ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_digest",
-    "settings_edit_account": "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS savings_rate/savings_type",
-    "quick_adjust": "CREATE TABLE IF NOT EXISTS balance_adjustments",
-    "api_balance_adjustments": "CREATE TABLE IF NOT EXISTS balance_adjustments",
+# F-22b: the four other routes that used to run DDL per request. Their
+# columns/table are created by init_db() on both engines.
+F22B = {
+    "settings_save_notifications": ["notification_digest"],
+    "settings_edit_account": ["savings_rate", "savings_type"],
+    "quick_adjust": ["balance_adjustments"],
+    "api_balance_adjustments": ["balance_adjustments"],
 }
 
 
-def test_onboarding_dismissed_column_comes_from_init_db():
+@pytest.mark.parametrize("name", ["onboarding_dismissed", "notification_digest", "savings_rate",
+                                  "savings_type", "balance_adjustments"])
+def test_schema_object_comes_from_init_db(name):
     import database
-    assert "onboarding_dismissed" in inspect.getsource(database.init_db)
+    assert name in inspect.getsource(database.init_db)
 
 
-@pytest.mark.parametrize("endpoint", ["home", "onboarding_dismiss"])
-def test_f22_routes_run_no_ddl(app, endpoint):
+@pytest.mark.parametrize("endpoint", ["home", "onboarding_dismiss", *F22B])
+def test_route_runs_no_ddl(app, endpoint):
     src = inspect.getsource(_view_functions(app)[endpoint])
     assert not DDL.search(src), f"{endpoint} runs DDL per request"
 
@@ -48,4 +49,35 @@ def test_f22_routes_run_no_ddl(app, endpoint):
 def test_no_new_per_request_ddl_in_any_route(app):
     offenders = {ep for ep, fn in _view_functions(app).items()
                  if fn.__module__ == "app" and DDL.search(inspect.getsource(fn))}
-    assert offenders <= set(KNOWN_OTHER), f"new per-request DDL in: {sorted(offenders - set(KNOWN_OTHER))}"
+    assert not offenders, f"per-request DDL in: {sorted(offenders)}"
+
+
+# Behaviour still works with the DDL gone (SQLite; the Postgres lock proof is
+# tests/staging/test_staging_ddl_lock.py).
+from tests.conftest import CSRF_TOKEN  # noqa: E402
+
+
+def test_save_notifications_persists(auth_client, db_conn, test_user):
+    r = auth_client.post("/settings/save-notifications", data={"csrf_token": CSRF_TOKEN, "notification_digest": "weekly"})
+    assert r.status_code == 302
+    row = db_conn.execute("SELECT notification_digest FROM users WHERE id=?", (test_user["id"],)).fetchone()
+    assert row[0] == "weekly"
+
+
+def test_edit_account_persists_savings_type(auth_client, db_conn, test_user):
+    cur = db_conn.cursor()
+    cur.execute("INSERT INTO accounts (name,balance,type,active,user_id,include_in_overview) VALUES (?,?,?,?,?,?)",
+                ("Pot", 100.0, "savings", 1, test_user["id"], 1))
+    aid = cur.lastrowid
+    r = auth_client.post("/settings/edit-account", data={"csrf_token": CSRF_TOKEN, "id": aid, "name": "Pot",
+                                                         "type": "savings", "balance": "100", "savings_type": "fixed"})
+    assert r.status_code == 302
+    assert db_conn.execute("SELECT savings_type FROM accounts WHERE id=?", (aid,)).fetchone()[0] == "fixed"
+
+
+def test_quick_adjust_then_balance_adjustments_api(auth_client, test_account):
+    r = auth_client.post("/quick-adjust", data={"csrf_token": CSRF_TOKEN, "account": "Current",
+                                                "old_balance": "1000", "new_balance": "975.5"})
+    assert r.status_code == 200 and r.get_json()["ok"], r.get_data(as_text=True)
+    adj = auth_client.get("/api/balance-adjustments").get_json()["adjustments"]
+    assert any(a["account"] == "Current" and a["delta"] == -24.5 for a in adj)

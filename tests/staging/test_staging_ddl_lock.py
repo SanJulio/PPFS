@@ -24,14 +24,14 @@ from tests.staging.conftest import _assert_staging
 from tests.test_audit_money_oracles import _seed_s1, home_figures
 
 
-def _reader_holding_users(url):
-    """Read-only, NOT autocommit: one SELECT on users, then left open -
+def _reader_holding_users(url, table="users"):
+    """Read-only, NOT autocommit: one SELECT on the table, then left open -
     i.e. exactly what pg_dump or any long read does."""
     c = psycopg2.connect(url, sslmode="require")
     c.set_session(readonly=True)
     _assert_staging(c)                      # rolls back its own check
     cur = c.cursor()
-    cur.execute("SELECT count(*) FROM users")
+    cur.execute(f"SELECT count(*) FROM {table}")
     cur.fetchone()
     return c                                 # now idle in transaction
 
@@ -86,3 +86,60 @@ def test_waiting_home_request_does_not_block_other_users_reads(app, db_conn, mak
             other.close()
         t.join(timeout=30)
     assert not blocked, "an unrelated read of users timed out behind Home's queued ALTER TABLE"
+
+
+# --- F-22b: the other per-request DDL routes ---------------------------------
+# settings_save_notifications (ALTER users), settings_edit_account (ALTER
+# accounts), quick_adjust / api_balance_adjustments (CREATE TABLE IF NOT
+# EXISTS balance_adjustments). Each is run with an open reader on the table
+# its DDL touched. With the DDL in place the ALTERs wait for lock_timeout
+# (15s), the route's except swallows it and the write is lost.
+from tests.conftest import CSRF_TOKEN  # noqa: E402
+
+
+def _timed(holder_table, staging_url, fn):
+    holder = _reader_holding_users(staging_url, holder_table)
+    try:
+        t0 = time.monotonic()
+        result = fn()
+        return time.monotonic() - t0, result
+    finally:
+        holder.rollback()
+        holder.close()
+
+
+def test_save_notifications_not_blocked_by_a_users_reader(app, db_conn, make_user, staging_url):
+    uid, c = make_user()
+    elapsed, r = _timed("users", staging_url, lambda: c.post(
+        "/settings/save-notifications", data={"csrf_token": CSRF_TOKEN, "notification_digest": "monthly"}))
+    assert r.status_code == 302
+    assert elapsed < 14, f"save-notifications took {elapsed:.1f}s waiting on a lock"
+    assert db_conn.execute("SELECT notification_digest FROM users WHERE id=?", (uid,)).fetchone()[0] == "monthly"
+
+
+def test_edit_account_not_blocked_by_an_accounts_reader(app, db_conn, make_user, staging_url):
+    uid, c = make_user()
+    cur = db_conn.cursor()
+    cur.execute("INSERT INTO accounts (name,balance,type,active,user_id,include_in_overview) VALUES (?,?,?,?,?,?)",
+                ("Pot", 100.0, "savings", 1, uid, 1))
+    aid = cur.lastrowid
+    elapsed, r = _timed("accounts", staging_url, lambda: c.post("/settings/edit-account", data={
+        "csrf_token": CSRF_TOKEN, "id": aid, "name": "Pot", "type": "savings", "balance": "100",
+        "savings_type": "fixed", "savings_rate": "4.5"}))
+    assert r.status_code == 302
+    assert elapsed < 14, f"edit-account took {elapsed:.1f}s waiting on a lock"
+    row = db_conn.execute("SELECT savings_type, savings_rate FROM accounts WHERE id=?", (aid,)).fetchone()
+    assert row[0] == "fixed" and float(row[1]) == 4.5
+
+
+def test_quick_adjust_and_history_not_blocked_by_a_reader(app, db_conn, make_user, staging_url):
+    uid, c = make_user()
+    db_conn.execute("INSERT INTO accounts (name,balance,type,active,user_id,include_in_overview) VALUES (?,?,?,?,?,?)",
+                    ("Current", 1000.0, "current", 1, uid, 1))
+    elapsed, r = _timed("balance_adjustments", staging_url, lambda: c.post("/quick-adjust", data={
+        "csrf_token": CSRF_TOKEN, "account": "Current", "old_balance": "1000", "new_balance": "975.5"}))
+    assert r.status_code == 200 and r.get_json()["ok"], r.get_data(as_text=True)
+    assert elapsed < 14, f"quick-adjust took {elapsed:.1f}s"
+    elapsed, r = _timed("balance_adjustments", staging_url, lambda: c.get("/api/balance-adjustments"))
+    assert elapsed < 14, f"balance-adjustments took {elapsed:.1f}s"
+    assert any(a["account"] == "Current" and a["delta"] == -24.5 for a in r.get_json()["adjustments"])

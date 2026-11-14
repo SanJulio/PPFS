@@ -1211,8 +1211,8 @@ def init_db():
 
     # --- MIGRATION: balance_adjustments table ---
     # Records each manual balance edit (old/new/delta) for forecast history.
-    # app.py also lazily creates this on first use (quick_adjust/api_balance_adjustments)
-    # as a defensive fallback, but it belongs here so a fresh init_db() is complete.
+    # (app.py used to also create it per request in quick_adjust/api_balance_adjustments;
+    # removed in F-22b - this is the only place it is created.)
     try:
         if USE_POSTGRES:
             cursor.execute("""

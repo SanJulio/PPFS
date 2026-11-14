@@ -2977,34 +2977,7 @@ def quick_adjust():
     db = get_db()
     cursor = db.cursor()
     try:
-        # Ensure balance_adjustments table exists
-        if USE_POSTGRES:
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS balance_adjustments (
-                    id SERIAL PRIMARY KEY,
-                    user_id INTEGER NOT NULL,
-                    account TEXT NOT NULL,
-                    old_balance NUMERIC(12,2) NOT NULL,
-                    new_balance NUMERIC(12,2) NOT NULL,
-                    delta NUMERIC(12,2) NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'Various',
-                    recorded_at TIMESTAMP NOT NULL DEFAULT NOW()
-                )
-            """)
-        else:
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS balance_adjustments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    account TEXT NOT NULL,
-                    old_balance REAL NOT NULL,
-                    new_balance REAL NOT NULL,
-                    delta REAL NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'Various',
-                    recorded_at TEXT NOT NULL
-                )
-            """)
-
+        # balance_adjustments is created by init_db() (F-22b)
         now_str = dt.utcnow().isoformat()
 
         if USE_POSTGRES:
@@ -3074,29 +3047,12 @@ def api_balance_adjustments():
     try:
         if USE_POSTGRES:
             cursor.execute("""
-                CREATE TABLE IF NOT EXISTS balance_adjustments (
-                    id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL,
-                    account TEXT NOT NULL, old_balance NUMERIC(12,2) NOT NULL,
-                    new_balance NUMERIC(12,2) NOT NULL, delta NUMERIC(12,2) NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'Various',
-                    recorded_at TIMESTAMP NOT NULL DEFAULT NOW()
-                )
-            """)
-            cursor.execute("""
                 SELECT account, old_balance, new_balance, delta, category, recorded_at
                 FROM balance_adjustments
                 WHERE user_id=%s AND recorded_at >= %s
                 ORDER BY recorded_at ASC
             """, (current_user.id, since))
         else:
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS balance_adjustments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-                    account TEXT NOT NULL, old_balance REAL NOT NULL,
-                    new_balance REAL NOT NULL, delta REAL NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'Various', recorded_at TEXT NOT NULL
-                )
-            """)
             cursor.execute("""
                 SELECT account, old_balance, new_balance, delta, category, recorded_at
                 FROM balance_adjustments
@@ -3107,6 +3063,10 @@ def api_balance_adjustments():
         db.commit()
     except Exception as e:
         logger.debug(f"api_balance_adjustments error: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
         rows = []
     cursor.close()
     release_db(db)
@@ -4243,7 +4203,6 @@ def settings_save_notifications():
     cursor = db.cursor()
     try:
         if USE_POSTGRES:
-            cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_digest VARCHAR(10) DEFAULT 'off'")
             cursor.execute("UPDATE users SET notification_digest = %s WHERE id = %s", (digest, current_user.id))
         else:
             cursor.execute("UPDATE users SET notification_digest = ? WHERE id = ?", (digest, current_user.id))
@@ -5921,8 +5880,6 @@ def settings_edit_account():
         old_balance = float(row[0]) if row else None
 
         if USE_POSTGRES:
-            cursor.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS savings_rate DECIMAL(5,2) DEFAULT 0")
-            cursor.execute("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS savings_type TEXT")
             cursor.execute("UPDATE accounts SET name=%s, type=%s, balance=%s, savings_rate=%s, savings_type=%s, user_verified=1 WHERE id=%s AND user_id=%s", (name, acc_type, balance, savings_rate, savings_type, account_id, current_user.id))
         else:
             cursor.execute("UPDATE accounts SET name=?, type=?, balance=?, savings_type=?, user_verified=1 WHERE id=? AND user_id=?", (name, acc_type, balance, savings_type, account_id, current_user.id))
