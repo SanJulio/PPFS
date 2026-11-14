@@ -203,21 +203,43 @@ def target_user(db_conn):
     db_conn.execute("DELETE FROM users WHERE id=?", (uid,))
 
 
-@pytest.mark.xfail(strict=True, reason="F-04: /admin/extend-trial changes state on a plain GET with no CSRF token")
+def _trial_state(db_conn, uid):
+    return db_conn.execute("SELECT trial_ends_at, feedback_extension_granted_at FROM users WHERE id=?", (uid,)).fetchone()[:]
+
+
 def test_admin_extend_trial_not_triggerable_by_plain_get(admin_client, target_user, db_conn):
-    before = db_conn.execute("SELECT trial_ends_at FROM users WHERE id=?", (target_user["id"],)).fetchone()[0]
+    """F-04 regression: a GET (link, <img>) used to grant the extension."""
+    before = _trial_state(db_conn, target_user["id"])
     admin_client.get(f"/admin/extend-trial?email={target_user['email']}")
-    after = db_conn.execute("SELECT trial_ends_at FROM users WHERE id=?", (target_user["id"],)).fetchone()[0]
-    assert after == before, "a link click by an unlocked admin extended someone's trial"
+    assert _trial_state(db_conn, target_user["id"]) == before, "a link click by an unlocked admin extended someone's trial"
 
 
-@pytest.mark.xfail(strict=True, reason="F-05: /admin/extend-trial reflects ?email= unescaped into a text/html response")
-def test_admin_extend_trial_does_not_reflect_markup(admin_client):
+def test_admin_extend_trial_post_requires_csrf(admin_client, target_user, db_conn):
+    before = _trial_state(db_conn, target_user["id"])
+    for data in ({"email": target_user["email"]}, {"email": target_user["email"], "csrf_token": "wrong"}):
+        assert admin_client.post("/admin/extend-trial", data=data).status_code == 403
+    assert _trial_state(db_conn, target_user["id"]) == before
+
+
+def test_admin_extend_trial_post_with_csrf_grants(admin_client, target_user, db_conn):
+    """Positive control for the two tests above."""
+    r = admin_client.post("/admin/extend-trial", data={"csrf_token": CSRF_TOKEN, "email": target_user["email"]})
+    assert r.status_code == 200
+    assert _trial_state(db_conn, target_user["id"])[1] is not None
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_admin_extend_trial_does_not_reflect_markup(admin_client, method):
+    """F-05 regression: ?email= used to be reflected raw into text/html."""
     payload = '<script>document.title="pwn"</script>@x.com'
-    resp = admin_client.get("/admin/extend-trial", query_string={"email": payload})
+    if method == "get":
+        resp = admin_client.get("/admin/extend-trial", query_string={"email": payload})
+    else:
+        resp = admin_client.post("/admin/extend-trial", data={"csrf_token": CSRF_TOKEN, "email": payload})
     body = resp.get_data(as_text=True)
-    assert "<script>" not in body or not resp.content_type.startswith("text/html"), \
-        f"raw <script> reflected with content-type {resp.content_type}"
+    assert "<script>" not in body, f"raw <script> reflected ({method}, {resp.status_code}, {resp.content_type})"
+    if method == "post":
+        assert "&lt;script&gt;" in body   # still shown to the admin, just escaped
 
 
 def test_admin_xss_csp_allows_inline_script(client):

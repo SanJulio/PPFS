@@ -24,7 +24,7 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Flask, request, redirect, url_for, render_template, jsonify, Response, send_from_directory
+from flask import Flask, request, redirect, url_for, render_template, render_template_string, jsonify, Response, send_from_directory
 from flask.sessions import SessionInterface, SessionMixin
 from werkzeug.datastructures import CallbackDict
 
@@ -8588,17 +8588,27 @@ def admin_analytics():
 # month (anchoring to the old, already-past trial_ends_at instead would
 # land in the past). Unlocks accounts immediately, synchronously, in the
 # same transaction - not left to the next request's lazy reconciliation.
-@app.get("/admin/extend-trial")
+@app.route("/admin/extend-trial", methods=["GET", "POST"])
 @login_required
 @limiter.limit("30 per hour")
 def admin_extend_trial():
+    from markupsafe import escape
     if current_user.id != ADMIN_USER_ID or session.get("admin_unlocked") != ADMIN_SECRET or not ADMIN_SECRET:
         logger.warning(f"Blocked admin access attempt — user_id={current_user.id} ip={request.remote_addr}")
         return render_template("404.html"), 404
 
-    email = (request.args.get("email") or "").strip().lower()
+    # GET only shows the form - the grant itself is a POST so it goes through
+    # check_csrf() and can't be triggered by a link or <img>.
+    if request.method == "GET":
+        return render_template_string(
+            '<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">'
+            '<input type="email" name="email" required placeholder="someone@example.com">'
+            '<button type="submit">Extend trial</button></form>',
+            csrf=session.get("csrf_token", ""))
+
+    email = (request.form.get("email") or "").strip().lower()
     if not email:
-        return "Usage: /admin/extend-trial?email=someone@example.com", 400
+        return "Usage: POST /admin/extend-trial with email=someone@example.com", 400
 
     db = get_db()
     cursor = db.cursor()
@@ -8612,7 +8622,7 @@ def admin_extend_trial():
             db.rollback()
             cursor.close()
             release_db(db)
-            return f"No user found with email {email}", 404
+            return f"No user found with email {escape(email)}", 404
         target_user_id = row[0] if USE_POSTGRES else row["id"]
         existing_trial_ends_at = _parse_entitlement_dt(row[1] if USE_POSTGRES else row["trial_ends_at"])
 
@@ -8638,7 +8648,7 @@ def admin_extend_trial():
             db.rollback()
             cursor.close()
             release_db(db)
-            return f"{email} has already received their one-time feedback extension.", 400
+            return f"{escape(email)} has already received their one-time feedback extension.", 400
 
         # Immediate, synchronous unlock - full trial access restored now,
         # not left to the next request's lazy reconciliation. Same
@@ -8647,7 +8657,7 @@ def admin_extend_trial():
         db.commit()
     except Exception as e:
         db.rollback()
-        logger.error(f"admin_extend_trial error for {email}: {e}")
+        logger.error(f"admin_extend_trial error (admin user_id={current_user.id}): {e}")
         cursor.close()
         release_db(db)
         return "Could not extend trial. Please try again.", 500
@@ -8655,8 +8665,8 @@ def admin_extend_trial():
     cursor.close()
     release_db(db)
 
-    logger.info(f"Feedback trial extension granted by admin user_id={current_user.id} to user_id={target_user_id} ({email}), new trial_ends_at={new_trial_ends_at.isoformat()}")
-    return f"Trial extended for {email} — new expiry {new_trial_ends_at.isoformat()} UTC."
+    logger.info(f"Feedback trial extension granted by admin user_id={current_user.id} to user_id={target_user_id}, new trial_ends_at={new_trial_ends_at.isoformat()}")
+    return f"Trial extended for {escape(email)} — new expiry {new_trial_ends_at.isoformat()} UTC."
 
 
 # --- DELETE ACCOUNT ---

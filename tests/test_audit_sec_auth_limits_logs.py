@@ -195,12 +195,26 @@ def test_auth_flows_do_not_log_email_or_password(app, test_user, caplog):
     assert not hits, hits
 
 
-@pytest.mark.xfail(strict=True, reason="F-08: /admin/extend-trial logs the target user's email address (INFO and ERROR paths)")
 def test_admin_extend_trial_does_not_log_email(app, test_user, db_conn, caplog):
+    """F-08 regression: the INFO (success) and ERROR paths used to log the target's email."""
     caplog.set_level(logging.DEBUG)
     db_conn.execute("UPDATE users SET fallback_entitlement='basic', trial_ends_at='2026-01-01 00:00:00' WHERE id=?", (test_user["id"],))
     with mock.patch("app.ADMIN_USER_ID", test_user["id"]), mock.patch("app.ADMIN_SECRET", SECRET):
-        _client(app, test_user["id"], SECRET).get(f"/admin/extend-trial?email={test_user['email']}")
+        r = _client(app, test_user["id"], SECRET).post("/admin/extend-trial",
+                                                        data={"csrf_token": CSRF_TOKEN, "email": test_user["email"]})
+    assert r.status_code == 200, "precondition: the grant (and its INFO log line) actually happened"
+    assert any("Feedback trial extension granted" in m for m in caplog.messages)
+    assert not _pii_hits(caplog)
+
+
+def test_admin_extend_trial_error_path_does_not_log_email(app, test_user, db_conn, caplog):
+    caplog.set_level(logging.DEBUG)
+    db_conn.execute("UPDATE users SET fallback_entitlement='basic', trial_ends_at='2026-01-01 00:00:00' WHERE id=?", (test_user["id"],))
+    with mock.patch("app.ADMIN_USER_ID", test_user["id"]), mock.patch("app.ADMIN_SECRET", SECRET),          mock.patch("app.sync_account_locks", side_effect=RuntimeError("boom")):
+        r = _client(app, test_user["id"], SECRET).post("/admin/extend-trial",
+                                                        data={"csrf_token": CSRF_TOKEN, "email": test_user["email"]})
+    assert r.status_code == 500
+    assert any("admin_extend_trial error" in m for m in caplog.messages)
     assert not _pii_hits(caplog)
 
 

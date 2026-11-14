@@ -81,14 +81,14 @@ class TestAdminGateOnExtendTrial:
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             with auth_client.session_transaction() as sess:
                 sess["admin_unlocked"] = ADMIN_SECRET
-            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
             assert resp.status_code == 404
 
     def test_blocked_when_admin_not_unlocked_this_session(self, app, auth_client, test_user, db_conn):
         target_id, email = _add_second_user(db_conn)
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
-            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
             assert resp.status_code == 404
 
     def test_blocked_when_session_secret_does_not_match(self, app, auth_client, test_user, db_conn):
@@ -97,7 +97,7 @@ class TestAdminGateOnExtendTrial:
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             with auth_client.session_transaction() as sess:
                 sess["admin_unlocked"] = "wrong-secret"
-            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
             assert resp.status_code == 404
 
 
@@ -110,7 +110,7 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
         assert resp.status_code == 200
 
         row = db_conn.execute("SELECT trial_ends_at FROM users WHERE id=?", (target_id,)).fetchone()
@@ -127,7 +127,7 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
         assert resp.status_code == 200
 
         row = db_conn.execute("SELECT trial_ends_at FROM users WHERE id=?", (target_id,)).fetchone()
@@ -139,7 +139,7 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            auth_client.get(f"/admin/extend-trial?email={email}")
+            auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
 
         row = db_conn.execute(
             "SELECT feedback_extension_granted_at, feedback_extension_granted_by FROM users WHERE id=?", (target_id,)
@@ -152,13 +152,13 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            r1 = auth_client.get(f"/admin/extend-trial?email={email}")
+            r1 = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
             assert r1.status_code == 200
             trial_ends_after_first = db_conn.execute(
                 "SELECT trial_ends_at FROM users WHERE id=?", (target_id,)
             ).fetchone()["trial_ends_at"]
 
-            r2 = auth_client.get(f"/admin/extend-trial?email={email}")
+            r2 = auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
             assert r2.status_code == 400
             assert b"already received" in r2.data
 
@@ -182,7 +182,7 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            auth_client.get(f"/admin/extend-trial?email={email}")
+            auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
 
         row = db_conn.execute("SELECT is_locked FROM accounts WHERE id=?", (acc_id,)).fetchone()
         assert row["is_locked"] == 0
@@ -192,7 +192,7 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            auth_client.get(f"/admin/extend-trial?email={email}")
+            auth_client.post("/admin/extend-trial", data={**csrf(), "email": email})
 
         row = db_conn.execute(
             "SELECT stripe_customer_id, stripe_subscription_status, is_pro FROM users WHERE id=?", (target_id,)
@@ -205,12 +205,22 @@ class TestExtendTrial:
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            resp = auth_client.get("/admin/extend-trial?email=doesnotexist@example.com")
+            resp = auth_client.post("/admin/extend-trial", data={**csrf(), "email": "doesnotexist@example.com"})
         assert resp.status_code == 404
 
     def test_missing_email_param_returns_400(self, app, auth_client, test_user, db_conn):
         with mock.patch("app.ADMIN_USER_ID", test_user["id"]), \
              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
             _unlock_admin(auth_client, test_user["id"])
-            resp = auth_client.get("/admin/extend-trial")
+            resp = auth_client.post("/admin/extend-trial", data=csrf())
         assert resp.status_code == 400
+
+    def test_get_shows_a_form_and_changes_nothing(self, app, auth_client, test_user, db_conn):
+        target_id, email = _add_second_user(db_conn)
+        with mock.patch("app.ADMIN_USER_ID", test_user["id"]),              mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
+            _unlock_admin(auth_client, test_user["id"])
+            resp = auth_client.get(f"/admin/extend-trial?email={email}")
+        body = resp.get_data(as_text=True)
+        assert resp.status_code == 200 and 'method="post"' in body and 'name="csrf_token"' in body
+        row = db_conn.execute("SELECT feedback_extension_granted_at FROM users WHERE id=?", (target_id,)).fetchone()
+        assert row[0] is None

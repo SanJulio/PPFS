@@ -17,9 +17,23 @@ ADMIN_SECRET = "e2e-admin-secret"
 PAYLOAD = '</script><script>window.__pwn=1</script><img src=x onerror="window.__pwn=2">'
 
 
-@pytest.mark.xfail(strict=True, reason="F-05: reflected script executes for an unlocked admin and can read same-origin data")
+def _poll_exfil(page):
+    title = ""
+    for _ in range(25):  # poll up to ~5s for the async fetch to land
+        page.wait_for_timeout(200)
+        title = page.title()
+        if title.startswith("exfil:"):
+            break
+    return title
+
+
 def test_f05_reflected_script_does_not_execute(live_server, browser, e2e_user):
+    """F-05 regression. The old vector (GET ?email=<script>) and the new POST
+    form both get the payload; neither may execute for an unlocked admin."""
     base = live_server["url"]
+    payload = ("<script>fetch('/export-data').then(r=>r.text())"
+               ".then(t=>{document.title=`exfil:${t.slice(0,4)}`})</script>@x.com")
+    titles = {}
     with mock.patch("app.ADMIN_USER_ID", e2e_user["id"]), mock.patch("app.ADMIN_SECRET", ADMIN_SECRET):
         ctx, page = new_page(browser)
         try:
@@ -31,19 +45,20 @@ def test_f05_reflected_script_does_not_execute(live_server, browser, e2e_user):
             page.wait_for_load_state("networkidle")
             page.goto(f"{base}/admin/unlock?secret={ADMIN_SECRET}")
             assert "/admin/analytics" in page.url and "Not Found" not in page.title(), "precondition: admin unlocked"
-            payload = ("<script>fetch('/export-data').then(r=>r.text())"
-                       ".then(t=>{document.title=`exfil:${t.slice(0,4)}`})</script>@x.com")
+
             page.goto(f"{base}/admin/extend-trial?email={urllib.parse.quote(payload)}")
-            title = ""
-            for _ in range(25):  # poll up to ~5s for the async fetch to land
-                page.wait_for_timeout(200)
-                title = page.title()
-                if title.startswith("exfil:"):
-                    break
-            shot(page, "F-05_admin_reflected_xss")
+            titles["get"] = _poll_exfil(page)
+
+            page.goto(f"{base}/admin/extend-trial")
+            with page.expect_navigation():
+                page.evaluate("p => { const f = document.querySelector('form'); f.email.value = p; f.submit(); }", payload)
+            page.wait_for_load_state("load")
+            assert "No user found" in page.inner_text("body"), "precondition: the POST reached the handler"
+            titles["post"] = _poll_exfil(page)
+            shot(page, "F-05_admin_reflected_xss_fixed")
         finally:
             ctx.close()
-    assert not title.startswith("exfil:"), f"script executed and read /export-data (title={title!r})"
+    assert not any(t.startswith("exfil:") for t in titles.values()), f"script executed and read /export-data: {titles}"
 
 
 @pytest.fixture
