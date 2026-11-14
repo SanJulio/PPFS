@@ -91,13 +91,33 @@ def test_data_endpoints_are_json_not_html(auth_client, poisoned, endpoint):
 FORMULAS = ["=HYPERLINK(\"http://evil.example\",\"click\")", "+SUM(1+1)*cmd|' /C calc'!A0", "-2+3", "@SUM(1)"]
 
 
-@pytest.mark.xfail(strict=True, reason="F-12: /export-data writes descriptions starting with = + - @ unescaped (CSV formula injection)")
-def test_export_csv_neutralises_formula_prefixes(auth_client, db_conn, test_user, test_account):
+def _export_rows(auth_client):
     import csv, io
-    for f in FORMULAS:
+    return list(csv.reader(io.StringIO(auth_client.get("/export-data").get_data(as_text=True))))
+
+
+def test_export_csv_neutralises_formula_prefixes(auth_client, db_conn, test_user, test_account):
+    """F-12 regression: text cells starting with = + - @ tab or CR used to be exported verbatim."""
+    texts = list(FORMULAS) + ["\t=1+1", "\r=1+1"]
+    for f in texts:
         db_conn.execute("INSERT INTO transactions (date,description,amount,account,type,category,user_id) VALUES (?,?,?,?,?,?,?)",
                         ("2026-11-01", f, -1.0, "Current", "manual", "Other", test_user["id"]))
-    rows = list(csv.reader(io.StringIO(auth_client.get("/export-data").get_data(as_text=True))))
-    descs = [r[1] for r in rows[1:]]
-    dangerous = [d for d in descs if d[:1] in "=+-@"]
+    descs = [r[1] for r in _export_rows(auth_client)[1:]]
+    dangerous = [d for d in descs if d[:1] in "=+-@\t\r"]
     assert not dangerous, f"formula-prefixed cells exported verbatim: {dangerous}"
+    for f in texts:
+        assert "'" + f in descs, f"{f!r} should be exported as '{f!r}, text preserved"
+
+
+def test_export_csv_keeps_amounts_numeric_and_plain_text_untouched(auth_client, db_conn, test_user, test_account):
+    db_conn.execute("INSERT INTO transactions (date,description,amount,account,type,category,user_id) VALUES (?,?,?,?,?,?,?)",
+                    ("2026-11-02", "Tesco - weekly shop", -42.5, "Current", "manual", "Other", test_user["id"]))
+    row = next(r for r in _export_rows(auth_client)[1:] if r[1] == "Tesco - weekly shop")
+    assert row[2] == "-42.5" and row[4] == "Current"
+
+
+def test_export_csv_neutralises_formula_account_names(auth_client, db_conn, test_user):
+    db_conn.execute("INSERT INTO transactions (date,description,amount,account,type,category,user_id) VALUES (?,?,?,?,?,?,?)",
+                    ("2026-11-03", "x", -1.0, "=cmd|' /C calc'!A0", "manual", "Other", test_user["id"]))
+    row = next(r for r in _export_rows(auth_client)[1:] if r[1] == "x")
+    assert row[4].startswith("'=")

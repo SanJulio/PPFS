@@ -8742,6 +8742,18 @@ def delete_account():
 
 
 # --- DATA EXPORT ---
+# Spreadsheet apps run a text cell starting with one of these as a formula
+# (CSV/formula injection). Prefixing a ' makes it plain text. Numbers are left
+# alone so negative amounts stay numeric.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value):
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 # Returns all the user's transactions as a downloadable CSV file (right to portability)
 @app.get("/export-data")
 @login_required
@@ -8770,9 +8782,10 @@ def export_data():
     writer.writerow(["Date", "Description", "Amount", "Type", "Account"])
     for row in rows:
         if USE_POSTGRES:
-            writer.writerow([row[0], row[1], row[2], row[3], row[4]])
+            values = [row[0], row[1], row[2], row[3], row[4]]
         else:
-            writer.writerow([row["date"], row["description"], row["amount"], row["type"], row["account"]])
+            values = [row["date"], row["description"], row["amount"], row["type"], row["account"]]
+        writer.writerow([_csv_safe_cell(v) for v in values])
 
     output.seek(0)
     return Response(
