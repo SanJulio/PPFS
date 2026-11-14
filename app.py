@@ -1115,8 +1115,12 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
             savings_accounts.append({"name": name, "balance": balance, "savings_type": info.get("savings_type")})
 
     all_future_bills = 0.0      # all unpaid bills in period — shown in Bills left
-    spending_future_bills = 0.0  # only spending-account bills — used for safe_spending
+    spending_future_bills = 0.0  # spending-account bills to period_end — Bills left / End of cycle
+    safe_bills_spending = 0.0    # spending-account bills to safe_boundary — used for safe_spending
     future_bills_list = []
+
+    def _in_safe_window(d):
+        return safe_boundary is None or d <= safe_boundary
 
     import calendar as _cal2
     today_date = today.date()
@@ -1191,9 +1195,12 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
                 "due_date": due.isoformat(),
                 "type": "bill",
                 "account_type": accounts[acc]["type"],
+                "in_safe_window": _in_safe_window(due),
             })
             if accounts[acc]["type"] in spending_types:
                 spending_future_bills += expense["amount"]
+                if _in_safe_window(due):
+                    safe_bills_spending += expense["amount"]
 
     # --- Future events — one-off costs on a specific account, folded into
     # the same "bills left" / Safe to Spend deduction as scheduled bills.
@@ -1244,9 +1251,12 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
             "due_date": due.isoformat(),
             "type": "event",
             "account_type": accounts[acc]["type"],
+            "in_safe_window": _in_safe_window(due),
         })
         if accounts[acc]["type"] in spending_types:
             spending_future_bills += amt
+            if _in_safe_window(due):
+                safe_bills_spending += amt
 
     # --- Savings rules — treated like bills leaving spending accounts ---
     try:
@@ -1323,12 +1333,16 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
                 "account": from_acc,
                 "due_date": due.isoformat(),
                 "account_type": accounts[from_acc]["type"],
+                "in_safe_window": _in_safe_window(due),
             })
             if accounts[from_acc]["type"] in spending_types:
                 spending_future_bills += amt
+                if _in_safe_window(due):
+                    safe_bills_spending += amt
 
     # --- Pending income arriving later this cycle (for display in breakdown only) ---
-    future_income = 0.0
+    future_income = 0.0   # to period_end — Income still due list / End of cycle
+    safe_income = 0.0     # to safe_boundary — used for safe_spending
     future_income_list = []
     try:
         db = get_db()
@@ -1367,28 +1381,42 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
                 cycle_len = _self_employed_cycle_length_days(current_user.id)
                 daily_amount = amount / cycle_len if cycle_len else 0.0
                 num_days = max(0, (income_period_end - tomorrow).days + 1)
+                safe_end = min(income_period_end, safe_boundary) if safe_boundary is not None else income_period_end
+                safe_days = max(0, (safe_end - tomorrow).days + 1)
                 if num_days and daily_amount:
                     spread_total = round(daily_amount * num_days, 2)
                     if counts:
                         future_income += spread_total
+                        safe_income += round(daily_amount * safe_days, 2)
                     future_income_list.append({"name": inc["name"], "amount": spread_total, "day": None, "date": income_period_end.isoformat(),
-                                               "account": inc_acc, "account_type": inc_acc_type})
+                                               "account": inc_acc, "account_type": inc_acc_type,
+                                               "in_safe_window": safe_days == num_days})
                 continue
             dates = income_engine.get_payment_dates(inc, tomorrow, income_period_end)
             for d in dates:
                 if counts:
                     future_income += amount
+                    if _in_safe_window(d):
+                        safe_income += amount
                 future_income_list.append({"name": inc["name"], "amount": amount, "day": d.day, "date": d.isoformat(),
-                                           "account": inc_acc, "account_type": inc_acc_type})
+                                           "account": inc_acc, "account_type": inc_acc_type,
+                                           "in_safe_window": _in_safe_window(d)})
     except Exception as e:
         logger.debug(f"Could not load future income for overview: {e}")
 
-    # Safe to spend = balance + income arriving in period − bills due in period
-    safe_spending = max(0.0, spending_balance + future_income - spending_future_bills)
+    # Safe to spend = balance + income arriving by safe_boundary − bills due by
+    # safe_boundary (F-18). For manual mode and cycles of 30+ days the
+    # boundary equals period_end; for shorter automatic cycles (weekly pay, a
+    # 28-day month) it is the day before the next payday, so later paydays
+    # and bills count toward End of cycle but not toward Safe to Spend.
+    safe_spending = max(0.0, spending_balance + safe_income - safe_bills_spending)
     # Rounded to pennies so float noise at break-even (e.g. 1e-17) isn't a
     # "shortfall of £0.00".
-    shortfall = round(max(0.0, spending_future_bills - spending_balance - future_income), 2)
+    shortfall = round(max(0.0, safe_bills_spending - spending_balance - safe_income), 2)
     net_worth = spending_balance + savings_balance
+
+    def _short(d):
+        return f"{d.day} {d.strftime('%b')}" if d is not None else None
 
     return {
         "spending_balance": spending_balance,
@@ -1400,6 +1428,14 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
         # everything (see future_bills_list's account_type field).
         "future_bills_spending": spending_future_bills,
         "future_income": future_income,
+        # The Safe to Spend window's own figures (to safe_boundary) - what the
+        # Safe to Spend breakdown rows show, so they add up to the headline.
+        "safe_bills_spending": safe_bills_spending,
+        "safe_income": safe_income,
+        "safe_boundary": safe_boundary.isoformat() if safe_boundary is not None else None,
+        "period_end": period_end.isoformat() if period_end is not None else None,
+        "safe_boundary_label": _short(safe_boundary),
+        "period_end_label": _short(period_end),
         "future_income_list": sorted(future_income_list, key=lambda x: x.get("date", "")),
         "safe_spending": safe_spending,
         "shortfall": shortfall,
@@ -2348,7 +2384,18 @@ def api_overview():
             "savings_type": r.get("savings_type"),
             "is_locked": bool(r.get("is_locked")),
         }
-    ov = calculate_financial_overview(accounts, period_end=end)
+    # The default cycle range (initial load, and the date picker's "Reset")
+    # has a payday boundary of its own; a custom range runs Safe to Spend to
+    # its end date, as before.
+    safe_boundary = None
+    try:
+        import cycle_engine as _ce
+        _cyc = _ce.get_cycle(current_user.id)
+        if start == _cyc["display_start"] and end == _cyc["display_end"]:
+            safe_boundary = _cyc["safe_boundary"]
+    except Exception as e:
+        logger.debug(f"api_overview cycle lookup failed: {e}")
+    ov = calculate_financial_overview(accounts, period_end=end, safe_boundary=safe_boundary)
 
     # Filter future bills/income to those whose date falls on or after the selected start.
     # calculate_financial_overview always uses today as the lower bound; when the custom
@@ -2372,6 +2419,12 @@ def api_overview():
         "future_income": ov["future_income"],
         "future_income_list": filtered_income,
         "safe_spending": ov["safe_spending"],
+        "safe_bills_spending": ov["safe_bills_spending"],
+        "safe_income": ov["safe_income"],
+        "safe_boundary": ov["safe_boundary"],
+        "period_end": ov["period_end"],
+        "safe_boundary_label": ov["safe_boundary_label"],
+        "period_end_label": ov["period_end_label"],
         "shortfall": ov["shortfall"],
         "display_start": f"{start.day} {start.strftime('%b')}",
         "display_end": f"{end.day} {end.strftime('%b')}",

@@ -342,15 +342,145 @@ def test_s4_cycle_dates(app, db_conn, make_user):
            (date(2026, 11, 6), date(2026, 11, 12), date(2026, 12, 5))
 
 
-@pytest.mark.xfail(strict=True, reason="F-18: Safe to Spend ignores safe_boundary - weekly earner's figure counts 4 future paydays and bills up to display_end")
 def test_s4_safe_to_spend_stops_at_next_payday(app, db_conn, make_user):
+    """F-18 regression. Was: Safe 2,050.00 (4 future paydays and bills to
+    display_end), Bills remaining -250.00, Income due 2,000.00."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
     # CLAUDE.md: "safe_boundary governs which bills are deducted from
     # safe-to-spend ... never conflate them". Up to Thu 12 Nov:
     #   balance 300.00 - bill 50.00, no payday inside the window  = 250.00
+    # Bills Left is the whole display window (to Sat 5 Dec): 50 + 200 = 250.00
+    # End of cycle (5 Dec): 300 - 250 + 4 paydays (13/20/27 Nov, 4 Dec) x 500 = 2,050.00
     f = home_figures(app, c)
-    assert f["safe"] == "250.00", f
+    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
+           ("250.00", "250.00", "-50.00", "0.00", "2,050.00"), f
+    assert (f["available"], f["net_worth"]) == ("300.00", "300.00")
+
+
+def _safe_panel_labels(app, client, today=TODAY):
+    with frozen_today(today), app.app_context():
+        html = client.get("/").get_data(as_text=True)
+    panel = html[html.index('id="tile-safe"'):html.index('id="safe-eoc-val"')]
+    return [re.sub(r"\s+", " ", t).strip() for t in re.findall(r'<span id="safe-[a-z-]+-label"[^>]*>(.*?)</span>', panel, re.S)]
+
+
+def test_s4_safe_panel_labels_show_the_two_windows(app, db_conn, make_user):
+    uid, c = make_user(cycle_mode="automatic")
+    _seed_s4(db_conn, uid)
+    assert _safe_panel_labels(app, c) == ["Bills due by 12 Nov", "Income due by 12 Nov", "End of cycle (5 Dec)"]
+
+
+def test_manual_mode_safe_panel_labels_unchanged(app, db_conn, make_user):
+    uid, c = make_user()
+    _seed_s1(db_conn, uid)
+    assert _safe_panel_labels(app, c) == ["Bills remaining", "Income still due", "End of cycle"]
+
+
+def test_s4_breakdown_items_are_tagged_with_the_safe_window(app, db_conn, make_user):
+    uid, _ = make_user(cycle_mode="automatic")
+    _seed_s4(db_conn, uid)
+    ov, _ = overview(app, uid)
+    assert [(b["name"], b["in_safe_window"]) for b in ov["future_bills_list"]] == \
+           [("Before payday", True), ("After payday", False)]
+    assert [(i["date"], i["in_safe_window"]) for i in ov["future_income_list"]] == \
+           [("2026-11-13", False), ("2026-11-20", False), ("2026-11-27", False), ("2026-12-04", False)]
+    approx(ov["safe_bills_spending"], 50.0)
+    approx(ov["safe_income"], 0.0)
+    approx(ov["future_bills_spending"], 250.0)
+    approx(ov["future_income"], 2000.0)
+    assert (ov["safe_boundary"], ov["period_end"]) == ("2026-11-12", "2026-12-05")
+
+
+# ── S6: monthly pay, automatic mode, a 28-day cycle ──────────────────────────
+# Feb 2027: Sun 31 Jan -> last working day Fri 29 Jan ; Sun 28 Feb -> Fri 26 Feb.
+# Cycle 29 Jan .. Thu 25 Feb = 28 days, so display_end is stretched to
+# 29 Jan + 29 = Sat 27 Feb (cycle_engine _MIN_DISPLAY_DAYS). Today Wed 10 Feb.
+S6_TODAY = date(2027, 2, 10)
+
+
+def _seed_s6(db, uid):
+    acc(db, uid, "Current", 300.00)
+    income(db, uid, "Salary", 2000.00, "Current", freq="monthly", primary=1, rule_type="last_working_day")
+    bill(db, uid, "Phone", 50.00, 15, "Current")     # Mon 15 Feb - before payday
+    bill(db, uid, "Rent", 200.00, 26, "Current")     # Fri 26 Feb - payday itself, after safe_boundary
+
+
+def test_s6_monthly_28_day_cycle_dates(app, db_conn, make_user):
+    uid, _ = make_user(cycle_mode="automatic")
+    _seed_s6(db_conn, uid)
+    _, cyc = overview(app, uid, today=S6_TODAY)
+    assert cyc["mode_used"] == "automatic"
+    assert (cyc["display_start"], cyc["safe_boundary"], cyc["display_end"]) == \
+           (date(2027, 1, 29), date(2027, 2, 25), date(2027, 2, 27))
+    assert (cyc["safe_boundary"] - cyc["display_start"]).days + 1 == 28
+
+
+def test_s6_monthly_28_day_cycle_safe_to_spend_stops_at_next_payday(app, db_conn, make_user):
+    """F-18 for monthly pay: the 26 Feb salary is inside display_end (27 Feb)
+    but after safe_boundary (25 Feb). Was: Safe 2,050.00."""
+    uid, c = make_user(cycle_mode="automatic")
+    _seed_s6(db_conn, uid)
+    # Safe (to 25 Feb) = 300 - Phone 50 = 250.00 ; salary and Rent are on 26 Feb
+    # Bills Left (to 27 Feb) = 50 + 200 = 250.00
+    # End of cycle (27 Feb) = 300 - 250 + 2000 = 2,050.00
+    f = home_figures(app, c, today=S6_TODAY)
+    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
+           ("250.00", "250.00", "-50.00", "0.00", "2,050.00"), f
+    assert _safe_panel_labels(app, c, today=S6_TODAY) == \
+           ["Bills due by 25 Feb", "Income due by 25 Feb", "End of cycle (27 Feb)"]
+
+
+def _api_overview(app, client, start, end, today=TODAY):
+    with frozen_today(today), app.app_context():
+        return client.get(f"/api/overview?start={start}&end={end}").get_json()
+
+
+def test_s4_api_overview_default_cycle_uses_safe_boundary(app, db_conn, make_user):
+    """The date picker's Reset re-fetches the default cycle; it must not bring back 2,050.00."""
+    uid, c = make_user(cycle_mode="automatic")
+    _seed_s4(db_conn, uid)
+    d = _api_overview(app, c, "2026-11-06", "2026-12-05")
+    approx(d["safe_spending"], 250.0)
+    approx(d["safe_bills_spending"], 50.0)
+    approx(d["safe_income"], 0.0)
+    approx(d["future_bills_spending"], 250.0)
+    approx(d["future_income"], 2000.0)
+    assert (d["safe_boundary"], d["safe_boundary_label"], d["period_end_label"]) == ("2026-11-12", "12 Nov", "5 Dec")
+
+
+def test_s4_api_overview_custom_range_is_unchanged(app, db_conn, make_user):
+    """A custom range has no payday boundary of its own: Safe to Spend runs to its end, as before."""
+    uid, c = make_user(cycle_mode="automatic")
+    _seed_s4(db_conn, uid)
+    # To Mon 30 Nov: 300 + paydays 13/20/27 Nov (1,500) - bills 50 + 200 = 1,550.00
+    d = _api_overview(app, c, "2026-11-11", "2026-11-30")
+    approx(d["safe_spending"], 1550.0)
+    approx(d["safe_bills_spending"], 250.0)
+    approx(d["safe_income"], 1500.0)
+    assert d["safe_boundary"] == "2026-11-30"
+
+
+def test_s4_goal_slider_safe_to_spend_uses_safe_boundary(app, db_conn, make_user):
+    import flask_login
+    import app as app_mod
+    uid, _ = make_user(cycle_mode="automatic")
+    _seed_s4(db_conn, uid)
+    with frozen_today(TODAY), app.test_request_context():
+        flask_login.login_user(app_mod.load_user(uid))
+        approx(app_mod._get_safe_to_spend(uid), 250.0)
+
+
+def test_safe_panel_js_uses_safe_window_figures(app, db_conn, make_user):
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 100.00)
+    with frozen_today(TODAY), app.app_context():
+        html = c.get("/").get_data(as_text=True)
+    js = html[html.index("function _applyOverviewData"):html.index("function _getBestAccount")]
+    assert "d.safe_bills_spending" in js and "d.safe_income" in js and "safe-eoc-label" in js
+    for fn in ("function openBillBreakdown", "function openIncomeBreakdown"):
+        body = html[html.index(fn):]
+        assert "in_safe_window" in body[:body.index("_openBreakdownModal();")], fn
 
 
 # ── S5: penny rounding and the sub-£1 banner ─────────────────────────────────

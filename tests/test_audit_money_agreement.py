@@ -121,8 +121,8 @@ def test_s4_snapshot_at_safe_boundary_supports_oracle(app, db_conn, make_user):
     assert abs(_bal(a, "Current") - 250.00) < EPS
 
 
-@pytest.mark.xfail(strict=True, reason="F-18: Home Safe to Spend (2,050.00) disagrees with the snapshot at the next payday boundary (250.00)")
 def test_s4_home_safe_agrees_with_snapshot_at_boundary(app, db_conn, make_user):
+    """F-18 regression: Home used to show 2,050.00 against the snapshot's 250.00."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
     a = snapshot(app, c, days=1)["accounts"]
