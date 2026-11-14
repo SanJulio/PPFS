@@ -1350,6 +1350,16 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
 
         for inc in income_rows:
             amount = float(inc.get("amount") or 0)
+            # Same account rule as bills (F-16/F-17): income into a locked
+            # account is dropped entirely; income into a savings account is
+            # listed (tagged) but not counted, since savings-account bills
+            # aren't deducted either. Income on an account that matches none
+            # of the user's accounts is counted as before - a separate decision.
+            inc_acc = inc.get("account")
+            inc_acc_type = accounts[inc_acc].get("type") if inc_acc in accounts else None
+            if inc_acc in accounts and accounts[inc_acc].get("is_locked"):
+                continue
+            counts = inc_acc_type is None or inc_acc_type in spending_types
             if inc.get("_distribution") == "spread":
                 # Spread-evenly self-employed income: no discrete payment date at
                 # all - accrue a flat daily amount for every remaining day in
@@ -1359,13 +1369,17 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
                 num_days = max(0, (income_period_end - tomorrow).days + 1)
                 if num_days and daily_amount:
                     spread_total = round(daily_amount * num_days, 2)
-                    future_income += spread_total
-                    future_income_list.append({"name": inc["name"], "amount": spread_total, "day": None, "date": income_period_end.isoformat()})
+                    if counts:
+                        future_income += spread_total
+                    future_income_list.append({"name": inc["name"], "amount": spread_total, "day": None, "date": income_period_end.isoformat(),
+                                               "account": inc_acc, "account_type": inc_acc_type})
                 continue
             dates = income_engine.get_payment_dates(inc, tomorrow, income_period_end)
             for d in dates:
-                future_income += amount
-                future_income_list.append({"name": inc["name"], "amount": amount, "day": d.day, "date": d.isoformat()})
+                if counts:
+                    future_income += amount
+                future_income_list.append({"name": inc["name"], "amount": amount, "day": d.day, "date": d.isoformat(),
+                                           "account": inc_acc, "account_type": inc_acc_type})
     except Exception as e:
         logger.debug(f"Could not load future income for overview: {e}")
 

@@ -235,14 +235,18 @@ def test_s2_locked_accounts_excluded(app, db_conn, make_user):
            ("500.00", "200.00", "700.00", "50.00", "450.00", "450.00")
 
 
-@pytest.mark.xfail(strict=True, reason="F-16: income paid into a locked account still counts toward Safe to Spend / Income due")
 def test_s2_income_into_locked_account_excluded(app, db_conn, make_user):
+    """F-16 regression. The locked account's bills are excluded; its income
+    must be too, or Safe to Spend counts money that lands somewhere the user
+    can't use. Was: Safe 850.00, Income due 400.00, End of cycle 850.00."""
     uid, c = make_user()
     _seed_s2(db_conn, uid, locked_income=True)
-    # The locked account's bills are excluded; its income must be too, or
-    # Safe to Spend counts money that lands somewhere the user can't use.
+    # Spending 500 - bill 50 ; the 400 into Old Current (locked) is out
+    #   Safe = 450.00 ; Bills Left = 50.00 ; Income due = 0.00 ; EoC = 450.00
     f = home_figures(app, c)
-    assert (f["income_due"], f["safe"]) == ("0.00", "450.00"), f
+    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) ==            ("450.00", "50.00", "-50.00", "0.00", "450.00"), f
+    ov, _ = overview(app, uid)
+    assert not [i for i in ov["future_income_list"] if i["name"] == "Old salary"]   # dropped, like locked bills
 
 
 # ── S3: weekly, annual, month-end clamp, income into savings ─────────────────
@@ -269,12 +273,54 @@ def test_s3_weekly_annual_monthend(app, db_conn, make_user):
     assert cleaner == ["2026-11-13", "2026-11-20", "2026-11-27"]
 
 
-@pytest.mark.xfail(strict=True, reason="F-17: income paid into a savings account is added to Safe to Spend (bills on savings accounts are not deducted)")
 def test_s3_income_into_savings_not_spendable(app, db_conn, make_user):
+    """F-17 regression. Bills on savings accounts are not deducted from Safe
+    to Spend, so income into savings must not be added either. Was: Safe
+    1,125.01, Income due 300.00, End of cycle 1,125.01."""
     uid, c = make_user()
     _seed_s3(db_conn, uid, savings_income=True)
+    # Same as test_s3_weekly_annual_monthend; the 300 interest lands in Savings
+    #   Safe = 1000 - 174.99 = 825.01 ; Bills Left 174.99 ; Income due 0.00 ; EoC 825.01
     f = home_figures(app, c)
-    assert f["safe"] == "825.01", f
+    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) ==            ("825.01", "174.99", "-174.99", "0.00", "825.01"), f
+    assert (f["available"], f["savings"], f["net_worth"]) == ("1,000.00", "0.00", "1,000.00")
+    ov, _ = overview(app, uid)
+    # Still listed (so the income popup can show it under savings), tagged, not summed
+    interest = [i for i in ov["future_income_list"] if i["name"] == "Interest"]
+    assert [(i["date"], i["amount"], i["account_type"]) for i in interest] == [("2026-11-20", 300.0, "savings")]
+    approx(ov["future_income"], 0.0)
+
+
+def test_income_into_current_and_cash_still_counts(app, db_conn, make_user):
+    """Control for F-16/F-17: spending-account income is unchanged."""
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 100.00)
+    acc(db_conn, uid, "Cash", 10.00, "cash")
+    income(db_conn, uid, "Pay", 1000.00, "Current", day=20)
+    income(db_conn, uid, "Tips", 25.50, "Cash", day=27)
+    # Safe = 110 + 1000 + 25.50 = 1,135.50
+    f = home_figures(app, c)
+    assert (f["income_due"], f["safe"], f["eoc"]) == ("1,025.50", "1,135.50", "1,135.50"), f
+
+
+def test_income_on_an_unknown_account_is_unchanged_pending_decision(app, db_conn, make_user):
+    """Out of scope for F-16/F-17 (decided separately): income whose account
+    matches none of the user's accounts still counts, as before."""
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 100.00)
+    income(db_conn, uid, "Orphan", 200.00, "", day=20)
+    f = home_figures(app, c)
+    assert (f["income_due"], f["safe"]) == ("200.00", "300.00"), f
+
+
+def test_income_popup_groups_savings_income_separately(app, db_conn, make_user):
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 100.00)
+    with frozen_today(TODAY), app.app_context():
+        html = c.get("/").get_data(as_text=True)
+    js = html[html.index("function openIncomeBreakdown"):]
+    js = js[:js.index("_openBreakdownModal();")]
+    assert "Paid into savings" in js and "account_type" in js
 
 
 # ── S4: weekly earner, automatic cycle - safe_boundary vs display_end ────────

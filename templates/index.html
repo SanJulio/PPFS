@@ -2503,14 +2503,26 @@ function openIncomeBreakdown() {
     list.innerHTML = '<div style="text-align:center;padding:28px 0;font-size:14px;color:#9ca3af;">No income due in this period.</div>';
     document.getElementById('breakdownTotal').innerHTML = '';
   } else {
-    list.innerHTML = items.map(function(i) {
+    var _renderInc = function(i, muted) {
       var dl = i.date ? _fmtDs(i.date) : 'day ' + i.day;
+      var acc = i.account ? _drpEsc(i.account) + ' · ' : '';
       return '<div class="d-flex justify-content-between align-items-start" style="padding:12px 0;border-bottom:1px solid #f3f4f6;">'
         + '<div><div style="font-size:14px;font-weight:600;color:#111827;">' + _drpEsc(i.name) + '</div>'
-        + '<div style="font-size:12px;color:#9ca3af;margin-top:2px;">' + dl + '</div></div>'
-        + '<span style="font-size:14px;color:#10b981;font-weight:600;">+£' + _fmtGBP(parseFloat(i.amount)) + '</span></div>';
-    }).join('');
-    var tot = items.reduce(function(s, i) { return s + parseFloat(i.amount); }, 0);
+        + '<div style="font-size:12px;color:#9ca3af;margin-top:2px;">' + acc + dl + '</div></div>'
+        + '<span style="font-size:14px;color:' + (muted ? '#9ca3af' : '#10b981') + ';font-weight:600;">+£' + _fmtGBP(parseFloat(i.amount)) + '</span></div>';
+    };
+    // Income into a savings account is shown but not counted (F-17), the
+    // same way savings-account bills are in openBillBreakdown().
+    var _isSaveInc = function(i) { return i.account_type && i.account_type !== 'current' && i.account_type !== 'cash'; };
+    var spendInc = items.filter(function(i) { return !_isSaveInc(i); });
+    var saveInc = items.filter(_isSaveInc);
+    var html = spendInc.map(function(i) { return _renderInc(i, false); }).join('');
+    if (saveInc.length) {
+      html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:14px 0 2px;">Paid into savings — not in Safe to Spend</div>';
+      html += saveInc.map(function(i) { return _renderInc(i, true); }).join('');
+    }
+    list.innerHTML = html;
+    var tot = spendInc.reduce(function(s, i) { return s + parseFloat(i.amount); }, 0);
     document.getElementById('breakdownTotal').innerHTML = '<div class="d-flex justify-content-between align-items-center" style="padding:16px 0;border-top:2px solid #6ee7b7;background:#f0fdf4;margin:0 -20px;padding-left:20px;padding-right:20px;">'
       + '<span style="font-size:15px;font-weight:700;color:#111827;">Total due</span>'
       + '<span style="font-size:18px;font-weight:700;color:#10b981;">+£' + _fmtGBP(tot) + '</span></div>';
