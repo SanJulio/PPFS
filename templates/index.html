@@ -199,6 +199,24 @@ body.privacy-invisible .amounts-visible .amount-private {
 
 <script>
 var HOME_CSRF = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+
+// Formats a number with thousand separators, no currency symbol (callers
+// prefix their own £) - the JS-side equivalent of the app-wide moneyfmt
+// Jinja filter. No shared JS file exists in this codebase (see "No shared
+// base template" in CLAUDE.md), so this is inlined per-template, identical
+// to the copies in calendar/forecast/manage/transactions.html. Defined in
+// this first script block so every later block can use it (F-24: this page
+// called it at ~39 sites without ever defining it).
+function _fmtGBP(value, decimals) {
+  decimals = (decimals === undefined || decimals === null) ? 2 : decimals;
+  var n = Number(value);
+  if (!isFinite(n)) n = 0;
+  var neg = n < 0;
+  n = Math.abs(n);
+  var parts = n.toFixed(decimals).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (neg ? '-' : '') + parts.join('.');
+}
 </script>
 
 <!-- Quick-add modal -->
