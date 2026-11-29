@@ -25,10 +25,20 @@ import re
 
 import pytest
 
+from tests.audit_clock import frozen_today
 from tests.conftest import csrf
 
 
-TODAY = datetime.date.today()
+# Frozen to Wed 11 Nov 2026. Events are placed at TODAY + 5/6 days and expected inside the current cycle;
+# with the real date, in the last days of a month TODAY + N lands in next
+# month and the app (correctly) leaves those items out, so the tests failed.
+TODAY = datetime.date(2026, 11, 11)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today():
+    with frozen_today(TODAY):
+        yield
 
 
 def _iso(days_ahead=0):

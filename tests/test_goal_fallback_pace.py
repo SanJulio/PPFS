@@ -17,10 +17,20 @@ import re
 
 import pytest
 
+from tests.audit_clock import frozen_today
 from tests.conftest import csrf
 
 
-TODAY = datetime.date.today()
+# Frozen to Mon 23 Nov 2026. The recurring-income-ceiling tests are written for the 23rd (bills on the 1st-20th already passed, 24th-29th still ahead, salary on the 28th);
+# with the real date, in the last days of a month TODAY + N lands in next
+# month and the app (correctly) leaves those items out, so the tests failed.
+TODAY = datetime.date(2026, 11, 23)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today():
+    with frozen_today(TODAY):
+        yield
 
 
 def _add_income(db_conn, user_id, amount=3000.0, day=25):
