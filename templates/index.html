@@ -889,7 +889,9 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
     fetch('/api/snapshot?days=' + days)
       .then(function(r) { return r.json(); })
       .then(function(data) { snapshotData = data; renderSnapshot(); })
-      .catch(function() {
+      .catch(function(err) {
+        // Not silent: a render bug here (F-24) used to look like a network failure
+        console.error('Future Balances: failed to load or render /api/snapshot', err);
         resultsEl.innerHTML = '<div class="text-danger small text-center py-2">Failed to load</div>';
       });
   }

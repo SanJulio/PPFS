@@ -185,3 +185,20 @@ def test_breakdown_popups_open(live_server, browser, s1_user, viewport):
     assert title == "Income still due"
     assert "Salary" in items and "2,000.00" in total
     assert not errors.items, errors.items
+
+
+def test_future_balances_failure_is_logged(live_server, browser, s1_user):
+    """A failed Future Balances load must not be silent: the .catch logs it."""
+    with frozen_today(TODAY):
+        ctx, page = new_page(browser)
+        logged = []
+        page.on("console", lambda m: m.type == "error" and logged.append(m.text))
+        try:
+            login(page, live_server["url"], s1_user)
+            page.route("**/api/snapshot*", lambda route: route.fulfill(status=200, body="not json",
+                                                                       content_type="application/json"))
+            page.goto(live_server["url"] + "/")
+            page.wait_for_function("document.getElementById('snapshotResults').innerText.includes('Failed to load')")
+        finally:
+            ctx.close()
+    assert any("Future Balances" in t for t in logged), logged
