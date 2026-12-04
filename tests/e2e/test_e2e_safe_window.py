@@ -69,8 +69,6 @@ def test_safe_panel_first_render(live_server, browser, s4_user, viewport):
     assert panel == S4_PANEL
 
 
-@pytest.mark.xfail(strict=True, reason="F-24: index.html calls _fmtGBP (39 call sites) but never defines it, "
-                                       "so the date-picker re-render and the breakdown popups throw")
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
 def test_safe_panel_custom_range_reset_and_popup(live_server, browser, s4_user, viewport):
     errors = []
@@ -104,7 +102,6 @@ def test_safe_panel_custom_range_reset_and_popup(live_server, browser, s4_user, 
     assert not errors, errors
 
 
-@pytest.mark.xfail(strict=True, reason="F-24: _fmtGBP is not defined on Home (pre-existing since f66baa8)")
 def test_f24_fmtgbp_is_defined_on_home(live_server, browser, e2e_user):
     ctx, page = new_page(browser)
     try:
