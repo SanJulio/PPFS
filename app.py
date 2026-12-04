@@ -4862,7 +4862,9 @@ def _build_goal_display(g):
         days_over = proj.get("days_over_target")
         if days_over:
             months_behind = round(days_over / 30.44, 1)
-            if pace and proj.get("pace_per_day") is not None:
+            # monthly_pace is None once the target date is today or past
+            # (_suggest_goal_pace overdue): no required pace, so no gap figure.
+            if pace and pace.get("monthly_pace") is not None and proj.get("pace_per_day") is not None:
                 current_monthly = proj["pace_per_day"] * 30.44
                 gap = pace["monthly_pace"] - current_monthly
                 if gap > 0:
