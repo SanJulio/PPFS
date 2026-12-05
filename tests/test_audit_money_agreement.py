@@ -113,17 +113,22 @@ def test_locked_accounts_absent_from_snapshot_and_forecast(app, db_conn, make_us
 
 
 def test_s4_snapshot_at_safe_boundary_supports_oracle(app, db_conn, make_user):
-    """Independent of F-18: the projection on Thu 12 Nov (safe_boundary) is
-    300 - 50 = 250.00, which is what Home's Safe to Spend should show."""
+    """The projection on Thu 12 Nov (the day before the next payday) is
+    300 - 50 = 250.00. Since owner decision 4-5 Dec 2026 Home's Safe to Spend
+    follows the selected period; this dip is what its Lowest point line shows."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
     a = snapshot(app, c, days=1)["accounts"]
     assert abs(_bal(a, "Current") - 250.00) < EPS
 
 
-@pytest.mark.xfail(strict=True, reason="F-18: Home Safe to Spend (2,050.00) disagrees with the snapshot at the next payday boundary (250.00)")
-def test_s4_home_safe_agrees_with_snapshot_at_boundary(app, db_conn, make_user):
+def test_s4_home_safe_agrees_with_snapshot_at_period_end(app, db_conn, make_user):
+    """Owner decision 4-5 Dec 2026: Safe to Spend follows the selected period,
+    so Home agrees with the projection at the period end (Sat 5 Dec), not at
+    the next payday (this test used to compare against Thu 12 Nov)."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
-    a = snapshot(app, c, days=1)["accounts"]
-    assert home_figures(app, c)["safe"] == f"{_bal(a, 'Current'):,.2f}"
+    # 11 Nov + 24 days = 5 Dec: 300 - 50 - 200 + 4 x 500 = 2,050.00
+    a = snapshot(app, c, days=24)["accounts"]
+    assert abs(_bal(a, "Current") - 2050.00) < EPS
+    assert home_figures(app, c)["safe"] == "2,050.00"

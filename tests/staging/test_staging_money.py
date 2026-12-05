@@ -9,7 +9,7 @@ from tests.test_audit_money_oracles import (  # noqa: F401
     test_s1_bill_due_dates_are_weekend_shifted, test_s1_paid_bill_drops_out,
     test_s2_locked_accounts_excluded, test_s2_income_into_locked_account_excluded,
     test_s3_weekly_annual_monthend, test_s3_income_into_savings_not_spendable,
-    test_s4_cycle_dates, test_s4_safe_to_spend_stops_at_next_payday,
+    test_s4_cycle_dates, test_s4_weekly_earner_safe_to_spend_follows_selected_period,
     test_s5_figures_at_break_even, test_s5_end_of_cycle_break_even_shows_zero,
     test_s5_no_shortfall_banner_without_a_shortfall,
 )
@@ -17,5 +17,5 @@ from tests.test_audit_money_agreement import (  # noqa: F401
     test_snapshot_to_cycle_end_matches_hand_ledger, test_home_end_of_cycle_equals_snapshot_spending_total,
     test_forecast_page_agrees_with_snapshot_and_ledger, test_snapshot_bill_dates_match_overview_shifting,
     test_calendar_scheduled_totals_agree, test_locked_accounts_absent_from_snapshot_and_forecast,
-    test_s4_snapshot_at_safe_boundary_supports_oracle, test_s4_home_safe_agrees_with_snapshot_at_boundary,
+    test_s4_snapshot_at_safe_boundary_supports_oracle, test_s4_home_safe_agrees_with_snapshot_at_period_end,
 )

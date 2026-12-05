@@ -342,15 +342,24 @@ def test_s4_cycle_dates(app, db_conn, make_user):
            (date(2026, 11, 6), date(2026, 11, 12), date(2026, 12, 5))
 
 
-@pytest.mark.xfail(strict=True, reason="F-18: Safe to Spend ignores safe_boundary - weekly earner's figure counts 4 future paydays and bills up to display_end")
-def test_s4_safe_to_spend_stops_at_next_payday(app, db_conn, make_user):
+def test_s4_weekly_earner_safe_to_spend_follows_selected_period(app, db_conn, make_user):
+    """Owner decision 4-5 Dec 2026: Safe to Spend follows the selected period.
+    For a weekly earner (automatic mode) the default period is the cycle,
+    6 Nov - Sat 5 Dec, so all four future paydays count. The dip before the
+    next payday is shown by the Lowest point line instead (this test used
+    to require Safe to Spend itself to stop at that payday, 250.00)."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
-    # CLAUDE.md: "safe_boundary governs which bills are deducted from
-    # safe-to-spend ... never conflate them". Up to Thu 12 Nov:
-    #   balance 300.00 - bill 50.00, no payday inside the window  = 250.00
+    # 300.00 + paydays 13/20/27 Nov, 4 Dec (4 x 500 = 2,000.00) - bills 50 + 200
+    #   Safe = 2,050.00 ; Bills Left 250.00 ; Income due 2,000.00 ; EoC 2,050.00
+    # Lowest point: 12 Nov 300 - 50 = 250.00 (after "Before payday"), then
+    # 750 (13 Nov), 1,050 (20 Nov), 1,550 (27 Nov), 2,050 (4 Dec)
     f = home_figures(app, c)
-    assert f["safe"] == "250.00", f
+    assert (f["safe"], f["bills_left"], f["income_due"], f["eoc"]) == \
+           ("2,050.00", "250.00", "2,000.00", "2,050.00"), f
+    with frozen_today(TODAY), app.app_context():
+        html = c.get("/").get_data(as_text=True)
+    assert "Lowest point: £250.00 on 12 Nov (after Before payday)" in html
 
 
 # ── S5: penny rounding and the sub-£1 banner ─────────────────────────────────
