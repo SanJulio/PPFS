@@ -594,27 +594,24 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
             <span style="font-size:13px;color:#374151;">Balance today</span>
             <span class="amount-private" style="font-size:13px;">£{{ overview.spending_balance|moneyfmt }}</span>
           </div>
-          {# Rows use the Safe to Spend window (to safe_boundary) so they add up to the headline.
-             When that ends before period_end (a short automatic cycle) the labels say so (F-18). #}
-          {% set _split_window = overview.safe_boundary != overview.period_end %}
           <div id="safe-bills-row" class="d-flex justify-content-between align-items-center border-bottom safe-bkdn-row" onclick="openBillBreakdown()" style="padding:10px 0;cursor:pointer;">
-            <span id="safe-bills-label" style="font-size:13px;color:#374151;">{% if _split_window %}Bills due by {{ overview.safe_boundary_label }}{% else %}Bills remaining{% endif %}</span>
+            <span style="font-size:13px;color:#374151;">Bills remaining</span>
             <div class="d-flex align-items-center" style="gap:6px;">
-              <span id="safe-bills-remaining-val" class="amount-private text-danger" style="font-size:13px;">−£{{ overview.safe_bills_spending|moneyfmt }}</span>
+              <span id="safe-bills-remaining-val" class="amount-private text-danger" style="font-size:13px;">−£{{ overview.future_bills_spending|moneyfmt }}</span>
               <span style="font-size:13px;color:#d1d5db;">›</span>
             </div>
           </div>
-          <div id="safe-income-row" class="d-flex justify-content-between align-items-center border-bottom safe-bkdn-row" onclick="openIncomeBreakdown()" {% if overview.safe_income == 0 %}style="display:none;padding:10px 0;cursor:pointer;"{% else %}style="padding:10px 0;cursor:pointer;"{% endif %}>
-            <span id="safe-income-label" style="font-size:13px;color:#374151;">{% if _split_window %}Income due by {{ overview.safe_boundary_label }}{% else %}Income still due{% endif %}</span>
+          <div id="safe-income-row" class="d-flex justify-content-between align-items-center border-bottom safe-bkdn-row" onclick="openIncomeBreakdown()" {% if overview.future_income == 0 %}style="display:none;padding:10px 0;cursor:pointer;"{% else %}style="padding:10px 0;cursor:pointer;"{% endif %}>
+            <span style="font-size:13px;color:#374151;">Income still due</span>
             <div class="d-flex align-items-center" style="gap:6px;">
-              <span id="safe-income-due-val" class="amount-private text-success" style="font-size:13px;">+£{{ overview.safe_income|moneyfmt }}</span>
+              <span id="safe-income-due-val" class="amount-private text-success" style="font-size:13px;">+£{{ overview.future_income|moneyfmt }}</span>
               <span style="font-size:13px;color:#d1d5db;">›</span>
             </div>
           </div>
           {# Rounded before the sign check; + 0.0 turns -0.0 into 0.0 so break-even shows £0.00, not £-0.00 #}
           {% set eoc = (overview.spending_balance - overview.future_bills_spending + overview.future_income)|round(2) + 0.0 %}
           <div class="d-flex justify-content-between align-items-center" style="padding:10px 0;">
-            <span id="safe-eoc-label" style="font-size:13px;font-weight:700;color:#111827;">End of cycle{% if eoc != overview.safe_spending|round(2) and overview.period_end_label %} ({{ overview.period_end_label }}){% endif %}</span>
+            <span style="font-size:13px;font-weight:700;color:#111827;">End of cycle</span>
             <span id="safe-eoc-val" class="amount-private {% if eoc > 0 %}text-success{% elif eoc < 0 %}text-danger{% endif %}" style="font-size:15px;font-weight:700;">£{{ eoc|moneyfmt }}</span>
           </div>
         </div>
@@ -1398,7 +1395,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
     </a>
   </div>
 </nav>
-<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"safeBoundary":{{ overview.safe_boundary | tojson }},"periodEnd":{{ overview.period_end | tojson }},"safeBoundaryLabel":{{ overview.safe_boundary_label | tojson }},"untilPhrase":{{ ('before your next payday' if show_payday_countdown else 'this cycle') | tojson }}}</script>
+<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"untilPhrase":{{ ('before your next payday' if show_payday_countdown else 'this cycle') | tojson }}}</script>
 <script>
 // Toggle button to show/hide financial figures
 const privateCards = [document.getElementById('overviewCard')];
@@ -1986,8 +1983,6 @@ var _ovSpendingBalance = _ovInitData.spendingBalance;
 var _ovFutureIncome = _ovInitData.futureIncome;
 var _curFutureBillsList = _ovInitData.futureBillsList;
 var _curFutureIncomeList = _ovInitData.futureIncomeList;
-// Set when the Safe to Spend window ends before the display period (F-18)
-var _curSafeSplitLabel = (_ovInitData.safeBoundary && _ovInitData.safeBoundary !== _ovInitData.periodEnd) ? _ovInitData.safeBoundaryLabel : null;
 
 function openDateRangePicker() {
   document.getElementById('drpStart').value = _drpCustomActive
@@ -2081,25 +2076,16 @@ function _applyOverviewData(d, start, end) {
   // these headline figures - see future_bills_spending vs future_bills.
   var _futureBillsSpending = d.future_bills_spending !== undefined ? d.future_bills_spending : d.future_bills;
   document.getElementById('future-bills-val').textContent = '£' + _fmtGBP(_futureBillsSpending);
-  // Safe to Spend breakdown rows use the Safe to Spend window (to
-  // safe_boundary), so they add up to the headline (F-18).
-  _curSafeSplitLabel = (d.safe_boundary && d.safe_boundary !== d.period_end) ? d.safe_boundary_label : null;
-  var _safeBills = d.safe_bills_spending !== undefined ? d.safe_bills_spending : _futureBillsSpending;
   var brEl = document.getElementById('safe-bills-remaining-val');
-  if (brEl) brEl.textContent = '−£' + _fmtGBP(_safeBills);
-  var blLbl = document.getElementById('safe-bills-label');
-  if (blLbl) blLbl.textContent = _curSafeSplitLabel ? 'Bills due by ' + _curSafeSplitLabel : 'Bills remaining';
+  if (brEl) brEl.textContent = '−£' + _fmtGBP(_futureBillsSpending);
 
   // Income still due (Safe to Spend breakdown) — show/hide and update value
   var incRow = document.getElementById('safe-income-row');
   var incVal = document.getElementById('safe-income-due-val');
-  var _safeInc = d.safe_income !== undefined ? d.safe_income : d.future_income;
-  if (_safeInc !== undefined) {
-    if (incVal) incVal.textContent = '+£' + _fmtGBP(_safeInc);
-    if (incRow) incRow.style.display = _safeInc > 0 ? '' : 'none';
+  if (d.future_income !== undefined) {
+    if (incVal) incVal.textContent = '+£' + _fmtGBP(d.future_income);
+    if (incRow) incRow.style.display = d.future_income > 0 ? '' : 'none';
   }
-  var incLbl = document.getElementById('safe-income-label');
-  if (incLbl) incLbl.textContent = _curSafeSplitLabel ? 'Income due by ' + _curSafeSplitLabel : 'Income still due';
 
   // End of cycle — value + colour
   var eocEl = document.getElementById('safe-eoc-val');
@@ -2111,10 +2097,6 @@ function _applyOverviewData(d, start, end) {
     eocEl.classList.remove('text-success', 'text-danger');
     if (_eoc > 0) eocEl.classList.add('text-success');
     else if (_eoc < 0) eocEl.classList.add('text-danger');
-    // Dated whenever it no longer equals Safe to Spend
-    var eocLbl = document.getElementById('safe-eoc-label');
-    if (eocLbl) eocLbl.textContent = (_eoc !== Math.round(d.safe_spending * 100) / 100 && d.period_end_label)
-      ? 'End of cycle (' + d.period_end_label + ')' : 'End of cycle';
   }
   var blEl = document.getElementById('tile-bills');
   if (blEl) {
@@ -2492,17 +2474,10 @@ function openBillBreakdown() {
     };
     var spendItems = items.filter(_isSpendAcc);
     var saveItems = items.filter(function(b) { return !_isSpendAcc(b); });
-    // Spending bills after safe_boundary are in Bills left but not today's Safe to Spend (F-18)
-    var spendNow = spendItems.filter(function(b) { return b.in_safe_window !== false; });
-    var spendLater = spendItems.filter(function(b) { return b.in_safe_window === false; });
     var html = '';
-    if (spendNow.length) {
+    if (spendItems.length) {
       html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:10px 0 2px;">Reducing Safe to Spend</div>';
-      html += spendNow.map(function(b) { return _renderRow(b, false); }).join('');
-    }
-    if (spendLater.length) {
-      html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:14px 0 2px;">Due after ' + _drpEsc(_curSafeSplitLabel || '') + ' — not in today\'s Safe to Spend</div>';
-      html += spendLater.map(function(b) { return _renderRow(b, false); }).join('');
+      html += spendItems.map(function(b) { return _renderRow(b, false); }).join('');
     }
     if (saveItems.length) {
       html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:14px 0 2px;">Covered by savings — not affecting Safe to Spend</div>';
@@ -2541,14 +2516,7 @@ function openIncomeBreakdown() {
     var _isSaveInc = function(i) { return i.account_type && i.account_type !== 'current' && i.account_type !== 'cash'; };
     var spendInc = items.filter(function(i) { return !_isSaveInc(i); });
     var saveInc = items.filter(_isSaveInc);
-    // Income after safe_boundary counts toward End of cycle, not today's Safe to Spend (F-18)
-    var incNow = spendInc.filter(function(i) { return i.in_safe_window !== false; });
-    var incLater = spendInc.filter(function(i) { return i.in_safe_window === false; });
-    var html = incNow.map(function(i) { return _renderInc(i, false); }).join('');
-    if (incLater.length) {
-      html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:14px 0 2px;">Due after ' + _drpEsc(_curSafeSplitLabel || '') + ' — counts toward End of cycle</div>';
-      html += incLater.map(function(i) { return _renderInc(i, false); }).join('');
-    }
+    var html = spendInc.map(function(i) { return _renderInc(i, false); }).join('');
     if (saveInc.length) {
       html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:14px 0 2px;">Paid into savings — not in Safe to Spend</div>';
       html += saveInc.map(function(i) { return _renderInc(i, true); }).join('');
