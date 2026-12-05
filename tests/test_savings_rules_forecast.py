@@ -168,24 +168,28 @@ class TestOverviewSavingsRules:
     # last days that lands next month. Owner decision (4-5 Dec 2026): Safe to
     # Spend follows the selected period, so a transfer after the period end
     # is (correctly) not counted - see test_audit_money_oracles.py.
+    TODAY = date(2026, 11, 11)
+
     @pytest.fixture(autouse=True)
     def _frozen_mid_month(self):
+        # Freezes the app's clock; this module's own date was bound at import,
+        # so the tests use self.TODAY rather than date.today().
         from tests.audit_clock import frozen_today
-        with frozen_today(date(2026, 11, 11)):
+        with frozen_today(self.TODAY):
             yield
 
     def _get_overview(self, auth_client):
         """Fetch the home page and extract overview from the rendered context via /api/overview."""
-        start = date.today().replace(day=1).isoformat()
+        start = self.TODAY.replace(day=1).isoformat()
         import calendar
-        today = date.today()
+        today = self.TODAY
         end = today.replace(day=calendar.monthrange(today.year, today.month)[1]).isoformat()
         resp = auth_client.get(f"/api/overview?start={start}&end={end}")
         return resp.get_json()
 
     def test_savings_rule_included_in_future_bills(self, auth_client, test_user, current_account, savings_account, db_conn):
         """A savings rule due this cycle should be included in future_bills total."""
-        today = date.today()
+        today = self.TODAY
         target_day = (today + timedelta(days=5)).day
         rule_id = _add_savings_rule(db_conn, test_user["id"], "Auto save", 150, target_day, "Current", "Flex Saver")
         try:
@@ -197,7 +201,7 @@ class TestOverviewSavingsRules:
 
     def test_savings_rule_appears_in_future_bills_list(self, auth_client, test_user, current_account, savings_account, db_conn):
         """A savings rule should appear as an item in future_bills_list."""
-        today = date.today()
+        today = self.TODAY
         target_day = (today + timedelta(days=5)).day
         rule_id = _add_savings_rule(db_conn, test_user["id"], "Auto save", 150, target_day, "Current", "Flex Saver")
         try:
@@ -210,7 +214,7 @@ class TestOverviewSavingsRules:
 
     def test_savings_rule_reduces_safe_spending(self, auth_client, test_user, current_account, savings_account, db_conn):
         """Savings rule from a spending account should reduce safe_spending."""
-        today = date.today()
+        today = self.TODAY
         target_day = (today + timedelta(days=5)).day
         # No other bills — safe spending should equal balance minus rule amount
         rule_id = _add_savings_rule(db_conn, test_user["id"], "Auto save", 150, target_day, "Current", "Flex Saver")
