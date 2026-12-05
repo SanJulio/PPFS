@@ -620,6 +620,12 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
             <span id="safe-lowest-text" class="amount-private" style="font-size:13px;{% if lowest_point and lowest_point.short %}color:#dc3545;font-weight:600;{% else %}color:#374151;{% endif %}">{{ lowest_point.text if lowest_point else '' }}</span>
             <span style="font-size:13px;color:#d1d5db;">›</span>
           </a>
+          {# Savings transfers due just after the period end: a heads-up only, never counted #}
+          {% set _apt = overview.after_period_transfers or [] %}
+          <div id="safe-after-period" style="{% if not _apt %}display:none;{% endif %}padding:4px 0 2px;">
+            {%- for t in _apt[:3] %}<div class="safe-after-line amount-private" style="font-size:12px;color:#6b7280;padding:2px 0;">After this period: £{{ t.amount|moneyfmt }} savings transfer on {{ t.label }} (not counted)</div>{% endfor -%}
+            {%- if _apt|length > 3 %}<div class="safe-after-more" style="font-size:12px;color:#6b7280;padding:2px 0;">+{{ _apt|length - 3 }} more</div>{% endif -%}
+          </div>
         </div>
       </div>
     </div>
@@ -2107,6 +2113,18 @@ function _applyOverviewData(d, start, end) {
     lpTxt.textContent = lp ? lp.text : '';
     lpTxt.style.color = (lp && lp.short) ? '#dc3545' : '#374151';
     lpTxt.style.fontWeight = (lp && lp.short) ? '600' : '';
+  }
+
+  // Savings transfers due just after the period end (heads-up only, not counted)
+  var apEl = document.getElementById('safe-after-period');
+  if (apEl) {
+    var apt = d.after_period_transfers || [];
+    var lineStyle = 'font-size:12px;color:#6b7280;padding:2px 0;';
+    apEl.innerHTML = apt.slice(0, 3).map(function(t) {
+      return '<div class="safe-after-line amount-private" style="' + lineStyle + '">After this period: £'
+        + _fmtGBP(t.amount) + ' savings transfer on ' + _drpEsc(t.label) + ' (not counted)</div>';
+    }).join('') + (apt.length > 3 ? '<div class="safe-after-more" style="' + lineStyle + '">+' + (apt.length - 3) + ' more</div>' : '');
+    apEl.style.display = apt.length ? '' : 'none';
   }
 
   // Income still due (Safe to Spend breakdown) — show/hide and update value

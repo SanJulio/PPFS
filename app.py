@@ -1263,6 +1263,12 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
     except Exception:
         _savings_rules = []
 
+    # Savings transfers due in the few days after the selected period end:
+    # shown as an "After this period" heads-up, never counted (owner decision
+    # 4-5 Dec 2026, item C). Same ~5-day window the old near-term lookahead used.
+    after_period_transfers = []
+    _AFTER_PERIOD_DAYS = 5
+
     for rule in _savings_rules:
         if rule.get("day") is None or rule.get("is_paused"):
             continue
@@ -1323,6 +1329,23 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
             })
             if accounts[from_acc]["type"] in spending_types:
                 spending_future_bills += amt
+
+        if period_end is not None and freq == "monthly" and accounts[from_acc]["type"] in spending_types:
+            import calendar as _cal4
+            _after_end = period_end + timedelta(days=_AFTER_PERIOD_DAYS)
+            _ay, _am = period_end.year, period_end.month
+            while date(_ay, _am, 1) <= _after_end:
+                due = date(_ay, _am, min(rule["day"], _cal4.monthrange(_ay, _am)[1]))
+                if period_end < due <= _after_end and due > today_date:
+                    after_period_transfers.append({
+                        "name": rule["name"],
+                        "amount": float(rule["amount"]),
+                        "account": from_acc,
+                        "date": due.isoformat(),
+                        "label": f"{due.day} {due.strftime('%b')}",
+                    })
+                _am = _am + 1 if _am < 12 else 1
+                _ay = _ay if _am > 1 else _ay + 1
 
     # --- Pending income arriving later this cycle (for display in breakdown only) ---
     future_income = 0.0
@@ -1405,6 +1428,8 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
         "spending_accounts": sorted(spending_accounts, key=lambda x: x["name"].lower()),
         "savings_accounts": sorted(savings_accounts, key=lambda x: x["name"].lower()),
         "future_bills_list": sorted(future_bills_list, key=lambda x: x["due_date"]),
+        # Informational only - never part of any total above
+        "after_period_transfers": sorted(after_period_transfers, key=lambda x: x["date"]),
     }
 
 # --- CYCLE DATE HELPER ---
@@ -2375,6 +2400,7 @@ def api_overview():
         "display_start": f"{start.day} {start.strftime('%b')}",
         "display_end": f"{end.day} {end.strftime('%b')}",
         "lowest_point": _lowest_point_or_none(current_user.id, end),
+        "after_period_transfers": ov["after_period_transfers"],
     })
 
 

@@ -155,3 +155,79 @@ def test_lowest_point_js_updates_from_api(app, db_conn, make_user):
     js = html[html.index("function _applyOverviewData"):html.index("function _getBestAccount")]
     assert "d.lowest_point" in js and "safe-lowest-text" in js
     assert "function goToFutureBalances" in html and "switchHomeTab('future')" in html
+
+
+# ── "After this period" savings heads-up ─────────────────────────────────────
+# Manual cycle 1-30 Nov, today Wed 11 Nov 2026, Current 1,000.00. The heads-up
+# window is the 5 days after the period end: 1-5 Dec.
+NOV = date(2026, 11, 11)
+LINE = re.compile(r'<div class="safe-after-line amount-private" style="font-size:12px;color:#6b7280;padding:2px 0;">([^<]*)</div>')
+MORE = re.compile(r'<div class="safe-after-more" style="[^"+]*">([^<]*)</div>')
+
+
+def _heads_up(app, client):
+    html = _home_html(app, client, today=NOV)
+    return LINE.findall(html), MORE.findall(html)
+
+
+def _user_with_current(make_user, db_conn):
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 1000.00)
+    return uid, c
+
+
+def test_heads_up_absent_without_a_savings_rule(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    assert _heads_up(app, c) == ([], [])
+    assert home_figures(app, c, today=NOV)["safe"] == "1,000.00"
+
+
+def test_heads_up_shown_for_a_transfer_just_after_the_period(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    rule(db_conn, uid, "Holiday pot", 300.00, 3, "Current", "")
+    # 3 Nov has passed; 3 Dec is 3 days after the 30 Nov period end
+    assert _heads_up(app, c) == (["After this period: £300.00 savings transfer on 3 Dec (not counted)"], [])
+    # Not deducted: Safe 1,000.00, Bills Left 0.00
+    f = home_figures(app, c, today=NOV)
+    assert (f["safe"], f["bills_left"]) == ("1,000.00", "0.00")
+
+
+def test_heads_up_absent_when_no_transfer_falls_in_the_window(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    rule(db_conn, uid, "Holiday pot", 300.00, 10, "Current", "")
+    # 10 Nov has passed; 10 Dec is after the 1-5 Dec window
+    assert _heads_up(app, c) == ([], [])
+    assert home_figures(app, c, today=NOV)["safe"] == "1,000.00"
+
+
+def test_heads_up_ignores_a_paused_rule(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    rule(db_conn, uid, "Holiday pot", 300.00, 3, "Current", "", paused=1)
+    assert _heads_up(app, c) == ([], [])
+
+
+def test_heads_up_shows_three_then_more(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    for day, amount in ((1, 10.00), (2, 20.00), (3, 30.00), (4, 40.00)):
+        rule(db_conn, uid, f"Pot {day}", amount, day, "Current", "")
+    # 1-4 Dec all fall in the 1-5 Dec window; first three by date, then "+1 more"
+    assert _heads_up(app, c) == ([
+        "After this period: £10.00 savings transfer on 1 Dec (not counted)",
+        "After this period: £20.00 savings transfer on 2 Dec (not counted)",
+        "After this period: £30.00 savings transfer on 3 Dec (not counted)",
+    ], ["+1 more"])
+    # None of the 100.00 is deducted
+    assert home_figures(app, c, today=NOV)["safe"] == "1,000.00"
+
+
+def test_heads_up_follows_the_selected_period_end(app, db_conn, make_user):
+    uid, c = _user_with_current(make_user, db_conn)
+    rule(db_conn, uid, "Holiday pot", 50.00, 22, "Current", "")
+    # 11-20 Nov: the 22 Nov transfer is 2 days after the end -> heads-up, not counted
+    d = _api(app, c, "2026-11-11", "2026-11-20", today=NOV)
+    approx(d["safe_spending"], 1000.00)
+    assert [(t["label"], t["amount"]) for t in d["after_period_transfers"]] == [("22 Nov", 50.00)]
+    # Whole cycle 1-30 Nov: 22 Nov is inside the period -> counted, no heads-up
+    d = _api(app, c, "2026-11-01", "2026-11-30", today=NOV)
+    approx(d["safe_spending"], 950.00)
+    assert d["after_period_transfers"] == []
