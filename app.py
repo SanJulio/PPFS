@@ -2076,7 +2076,17 @@ def home():
         show_payday_countdown=show_payday_countdown,
         show_my_money_dot=get_my_money_dot(current_user.id),
         spending_alerts=spending_alerts,
+        lowest_point=_lowest_point_or_none(current_user.id, cycle_end_date),
     )
+
+
+def _lowest_point_or_none(user_id, period_end):
+    """The Safe to Spend lowest-point line; a failure never breaks the page."""
+    try:
+        return _lowest_spending_point(user_id, period_end)
+    except Exception as e:
+        logger.warning(f"lowest point failed: {e}")
+        return None
 
 # --- ONBOARDING DISMISS ---
 @app.post("/onboarding/dismiss")
@@ -2364,6 +2374,7 @@ def api_overview():
         "shortfall": ov["shortfall"],
         "display_start": f"{start.day} {start.strftime('%b')}",
         "display_end": f"{end.day} {end.strftime('%b')}",
+        "lowest_point": _lowest_point_or_none(current_user.id, end),
     })
 
 
@@ -3691,15 +3702,12 @@ def afford():
 # --- FINANCIAL SNAPSHOT API ---
 # Returns projected balances, income arriving, and bills due up to a given number of days ahead.
 # Used by the Financial Position card on the home page.
-@app.get("/api/snapshot")
-@login_required
-def api_snapshot():
-    try:
-        days = int(request.args.get('days', 30))
-    except (ValueError, TypeError):
-        days = 30
-    days = max(1, min(get_forecast_days(), days))
-
+def _simulate_balances(user_id, days):
+    """Day-by-day projection of every unlocked active account from today to
+    today + days. The single projection behind /api/snapshot (Future
+    Balances, Can I Afford This) and Home's Safe to Spend lowest point, so
+    they always agree. Returns the end balances, per-account minimums, the
+    dated items, and each day's end-of-day balances."""
     today = date.today()
     target = today + timedelta(days=days)
 
@@ -3707,7 +3715,7 @@ def api_snapshot():
     db = get_db()
     cursor = db.cursor()
 
-    accounts_rows = get_active_accounts(current_user.id)
+    accounts_rows = get_active_accounts(user_id)
     # Locked accounts are frozen and excluded from this simulation entirely —
     # same reasoning as forecast(): a balance that can't change shouldn't be
     # projected forward as if it were live. Names captured before filtering
@@ -3722,40 +3730,41 @@ def api_snapshot():
             "balance": float(r["balance"]),
             "type": r["type"],
             "savings_type": r.get("savings_type"),
+            "include_in_overview": bool(r.get("include_in_overview", 1)),
         }
 
     if USE_POSTGRES:
-        cursor.execute("SELECT * FROM scheduled_expenses WHERE user_id = %s", (current_user.id,))
+        cursor.execute("SELECT * FROM scheduled_expenses WHERE user_id = %s", (user_id,))
     else:
-        cursor.execute("SELECT * FROM scheduled_expenses WHERE user_id = ?", (current_user.id,))
+        cursor.execute("SELECT * FROM scheduled_expenses WHERE user_id = ?", (user_id,))
     cols = [d[0] for d in cursor.description]
     scheduled = [dict(zip(cols, row)) for row in cursor.fetchall()]
 
     if USE_POSTGRES:
-        cursor.execute("SELECT * FROM income WHERE user_id = %s", (current_user.id,))
+        cursor.execute("SELECT * FROM income WHERE user_id = %s", (user_id,))
     else:
-        cursor.execute("SELECT * FROM income WHERE user_id = ?", (current_user.id,))
+        cursor.execute("SELECT * FROM income WHERE user_id = ?", (user_id,))
     cols = [d[0] for d in cursor.description]
     income_rows = [dict(zip(cols, row)) for row in cursor.fetchall()]
-    income_rows = _resolve_income_rows(income_rows, current_user.id)
+    income_rows = _resolve_income_rows(income_rows, user_id)
 
     if USE_POSTGRES:
         cursor.execute(
             "SELECT * FROM future_events WHERE user_id = %s AND date >= %s AND date <= %s",
-            (current_user.id, today.isoformat(), target.isoformat())
+            (user_id, today.isoformat(), target.isoformat())
         )
     else:
         cursor.execute(
             "SELECT * FROM future_events WHERE user_id = ? AND date >= ? AND date <= ?",
-            (current_user.id, today.isoformat(), target.isoformat())
+            (user_id, today.isoformat(), target.isoformat())
         )
     cols = [d[0] for d in cursor.description]
     future_events_raw = [dict(zip(cols, row)) for row in cursor.fetchall()]
 
     if USE_POSTGRES:
-        cursor.execute("SELECT * FROM savings_rules WHERE user_id = %s", (current_user.id,))
+        cursor.execute("SELECT * FROM savings_rules WHERE user_id = %s", (user_id,))
     else:
-        cursor.execute("SELECT * FROM savings_rules WHERE user_id = ?", (current_user.id,))
+        cursor.execute("SELECT * FROM savings_rules WHERE user_id = ?", (user_id,))
     cols = [d[0] for d in cursor.description]
     snap_savings_rules = [dict(zip(cols, row)) for row in cursor.fetchall()]
 
@@ -3779,6 +3788,7 @@ def api_snapshot():
     min_balance_dates = {name: "Today" for name in accounts}
     income_arriving = []
     bills_due = []
+    daily = []   # [(date, {account: end-of-day balance})]
 
     # Pre-compute income dates for the snapshot window. Spread-evenly
     # self-employed income has no discrete payment date - it accrues a flat
@@ -3787,7 +3797,7 @@ def api_snapshot():
     spread_rows = []
     for row in income_rows:
         if row.get("_distribution") == "spread":
-            cycle_len = _self_employed_cycle_length_days(current_user.id)
+            cycle_len = _self_employed_cycle_length_days(user_id)
             daily_amount = float(row.get("amount") or 0) / cycle_len if cycle_len else 0.0
             if daily_amount:
                 spread_rows.append({**row, "_daily_amount": daily_amount})
@@ -3911,7 +3921,63 @@ def api_snapshot():
                 min_balances[name] = simulated[name]
                 min_balance_dates[name] = sim_day.strftime('%d/%m/%Y')
 
+        daily.append((sim_day, dict(simulated)))
         sim_day += timedelta(days=1)
+
+    return {
+        "today": today, "target": target, "accounts": accounts, "simulated": simulated,
+        "min_balances": min_balances, "min_balance_dates": min_balance_dates,
+        "income_arriving": income_arriving, "bills_due": bills_due, "daily": daily,
+    }
+
+
+def _lowest_spending_point(user_id, period_end):
+    """Lowest projected end-of-day balance of the accounts that make up Safe
+    to Spend (unlocked current/cash accounts in the overview), from today to
+    period_end. Uses _simulate_balances(), the same projection as Future
+    Balances, so the two agree. Informational only: it never changes the
+    Safe to Spend number. Capped at the user's forecast horizon."""
+    today = date.today()
+    days = max(0, min(get_forecast_days(), (period_end - today).days))
+    sim = _simulate_balances(user_id, days)
+    names = [n for n, info in sim["accounts"].items()
+             if info["type"] in ("current", "cash") and info.get("include_in_overview", True)]
+    if not names:
+        return None
+    low = round(sum(sim["accounts"][n]["balance"] for n in names), 2)
+    low_day = today
+    for day, balances in sim["daily"]:
+        total = round(sum(balances[n] for n in names), 2)
+        if total < low:
+            low, low_day = total, day
+    item = None
+    if low_day != today:
+        outgoing = [b for b in sim["bills_due"] if b["iso"] == low_day.isoformat() and b["account"] in names]
+        if outgoing:
+            item = max(outgoing, key=lambda b: b["amount"])["name"]
+    when = "today" if low_day == today else f"on {low_day.day} {low_day.strftime('%b')}"
+    after = f" (after {item})" if item else ""
+    if low < 0:
+        text = f"Short by £{abs(low):,.2f} {when}{after}"
+    else:
+        text = f"Lowest point: £{low:,.2f} {when}{after}"
+    return {"amount": low, "date": low_day.isoformat(), "is_today": low_day == today,
+            "item": item, "short": low < 0, "text": text}
+
+
+@app.get("/api/snapshot")
+@login_required
+def api_snapshot():
+    try:
+        days = int(request.args.get('days', 30))
+    except (ValueError, TypeError):
+        days = 30
+    days = max(1, min(get_forecast_days(), days))
+
+    sim = _simulate_balances(current_user.id, days)
+    target, accounts, simulated = sim["target"], sim["accounts"], sim["simulated"]
+    min_balances, min_balance_dates = sim["min_balances"], sim["min_balance_dates"]
+    income_arriving, bills_due = sim["income_arriving"], sim["bills_due"]
 
     return jsonify({
         "date": target.strftime('%d/%m/%Y'),

@@ -614,6 +614,12 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
             <span style="font-size:13px;font-weight:700;color:#111827;">End of cycle</span>
             <span id="safe-eoc-val" class="amount-private {% if eoc > 0 %}text-success{% elif eoc < 0 %}text-danger{% endif %}" style="font-size:15px;font-weight:700;">£{{ eoc|moneyfmt }}</span>
           </div>
+          {# Lowest projected balance from today to the period end (same projection as
+             Future Balances). Informational: it never changes Safe to Spend. #}
+          <a id="safe-lowest-row" href="#snapshot" onclick="return goToFutureBalances();" class="text-decoration-none" style="display:{% if lowest_point %}flex{% else %}none{% endif %};justify-content:space-between;align-items:center;padding:8px 0;border-top:1px dashed #e5e7eb;">
+            <span id="safe-lowest-text" class="amount-private" style="font-size:13px;{% if lowest_point and lowest_point.short %}color:#dc3545;font-weight:600;{% else %}color:#374151;{% endif %}">{{ lowest_point.text if lowest_point else '' }}</span>
+            <span style="font-size:13px;color:#d1d5db;">›</span>
+          </a>
         </div>
       </div>
     </div>
@@ -1415,6 +1421,12 @@ let amountsVisible = false;
 })();
 
 // Home tab switcher
+function goToFutureBalances() {
+  switchHomeTab('future');
+  var el = document.getElementById('snapshot');
+  if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+  return false;
+}
 function switchHomeTab(tab) {
   var isOverview = tab === 'overview';
   document.getElementById('tabOverview').style.display = isOverview ? '' : 'none';
@@ -2085,6 +2097,17 @@ function _applyOverviewData(d, start, end) {
   var inLbl = document.getElementById('safe-income-label');
   if (inLbl) inLbl.textContent = 'Income due by ' + d.display_end;
   _ovInitData.untilPhrase = 'until ' + d.display_end;
+
+  // Lowest point over the selected period (never changes the headline number)
+  var lpRow = document.getElementById('safe-lowest-row');
+  var lpTxt = document.getElementById('safe-lowest-text');
+  if (lpRow && lpTxt) {
+    var lp = d.lowest_point;
+    lpRow.style.display = lp ? 'flex' : 'none';
+    lpTxt.textContent = lp ? lp.text : '';
+    lpTxt.style.color = (lp && lp.short) ? '#dc3545' : '#374151';
+    lpTxt.style.fontWeight = (lp && lp.short) ? '600' : '';
+  }
 
   // Income still due (Safe to Spend breakdown) — show/hide and update value
   var incRow = document.getElementById('safe-income-row');
