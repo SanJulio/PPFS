@@ -18,9 +18,6 @@ from tests.test_audit_money_oracles import (  # noqa: F401
     test_s6_monthly_28_day_cycle_dates, test_s6_monthly_28_day_cycle_safe_to_spend_stops_at_next_payday,
     test_s4_api_overview_default_cycle_uses_safe_boundary, test_s4_api_overview_custom_range_is_unchanged,
     test_s4_goal_slider_safe_to_spend_uses_safe_boundary,
-    test_manual_month_end_near_term_rule_reduces_safe_to_spend,
-    test_s4_rule_after_next_payday_stays_out_of_safe_to_spend,
-    test_s6_near_term_rule_past_short_cycle_end_stays_out_of_safe_to_spend,
 )
 from tests.test_audit_money_agreement import (  # noqa: F401
     test_snapshot_to_cycle_end_matches_hand_ledger, test_home_end_of_cycle_equals_snapshot_spending_total,

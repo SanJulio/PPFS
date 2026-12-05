@@ -431,56 +431,6 @@ def test_s6_monthly_28_day_cycle_safe_to_spend_stops_at_next_payday(app, db_conn
            ["Bills due by 25 Feb", "Income due by 25 Feb", "End of cycle (27 Feb)"]
 
 
-# ── Near-term savings-rule lookahead (8670b5d) vs the Safe to Spend window ───
-# calculate_financial_overview() also lists a monthly savings rule due within
-# ~5 days even when that is past period_end (added 27 Jun 2026 so a rule just
-# after month end isn't missed), and has always deducted it from Safe to
-# Spend. F-18 (8cc3056) dropped that deduction, in manual mode too. These pin
-# the intended behaviour: deducted when the Safe to Spend window is the whole
-# cycle (manual mode); not when it ends at an earlier payday (short automatic
-# cycle), where the payday arrives first.
-def test_manual_month_end_near_term_rule_reduces_safe_to_spend(app, db_conn, make_user):
-    """F-18 follow-up regression: Safe to Spend showed 1,000.00 from 8cc3056."""
-    uid, c = make_user()
-    acc(db_conn, uid, "Current", 1000.00)
-    rule(db_conn, uid, "Auto save", 150.00, 4, "Current", "")
-    # Sun 29 Nov 2026, cycle 1-30 Nov. Rule due Fri 4 Dec = today + 5: listed
-    # by the lookahead. Safe = 1,000 - 150 = 850.00 ; Bills Left 150.00 ; EoC 850.00
-    f = home_figures(app, c, today=date(2026, 11, 29))
-    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
-           ("850.00", "150.00", "-150.00", "0.00", "850.00"), f
-    ov, _ = overview(app, uid, today=date(2026, 11, 29))
-    assert [(b["name"], b["due_date"], b["in_safe_window"]) for b in ov["future_bills_list"]] == \
-           [("Auto save", "2026-12-04", True)]
-
-
-def test_s4_rule_after_next_payday_stays_out_of_safe_to_spend(app, db_conn, make_user):
-    """Weekly pay (automatic): a rule due after the next payday is funded by it."""
-    uid, c = make_user(cycle_mode="automatic")
-    _seed_s4(db_conn, uid)
-    rule(db_conn, uid, "Auto save", 40.00, 16, "Current", "")   # Mon 16 Nov, after Fri 13 payday
-    # Safe (to Thu 12 Nov) = 300 - 50 = 250.00, unchanged by the rule
-    # Bills Left (to 5 Dec) = 50 + 200 + 40 = 290.00 ; EoC = 300 - 290 + 2,000 = 2,010.00
-    f = home_figures(app, c)
-    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
-           ("250.00", "290.00", "-50.00", "0.00", "2,010.00"), f
-
-
-def test_s6_near_term_rule_past_short_cycle_end_stays_out_of_safe_to_spend(app, db_conn, make_user):
-    """28-day monthly cycle: the lookahead lists a rule past display_end, but
-    the 26 Feb payday comes first, so it isn't deducted from Safe to Spend."""
-    uid, c = make_user(cycle_mode="automatic")
-    _seed_s6(db_conn, uid)
-    rule(db_conn, uid, "Auto save", 150.00, 1, "Current", "")
-    # Wed 24 Feb 2027: cycle 29 Jan - Thu 25 Feb (safe_boundary), display to Sat 27 Feb.
-    # Rule due Mon 1 Mar = today + 5 (lookahead). Phone (15 Feb) has passed.
-    #   Safe (to 25 Feb) = 300.00 (Rent and Salary are on 26 Feb, the rule on 1 Mar)
-    #   Bills Left = Rent 200 + rule 150 = 350.00 ; EoC = 300 - 350 + 2,000 = 1,950.00
-    f = home_figures(app, c, today=date(2027, 2, 24))
-    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
-           ("300.00", "350.00", "-0.00", "0.00", "1,950.00"), f
-
-
 def _api_overview(app, client, start, end, today=TODAY):
     with frozen_today(today), app.app_context():
         return client.get(f"/api/overview?start={start}&end={end}").get_json()

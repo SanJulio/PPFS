@@ -1324,13 +1324,6 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
 
         for due in sr_candidates:
             amt = float(rule["amount"])
-            # The near-term lookahead above can list a rule past period_end
-            # (8670b5d); it has always been deducted from Safe to Spend. Keep
-            # that whenever the Safe to Spend window is the whole cycle
-            # (manual mode, 30+ day cycles), but not when it ends at an
-            # earlier payday - that payday arrives before the rule does.
-            in_safe = _in_safe_window(due) or (
-                period_end is not None and safe_boundary >= period_end and due > period_end)
             all_future_bills += amt
             future_bills_list.append({
                 "id": rule["id"],
@@ -1340,11 +1333,11 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
                 "account": from_acc,
                 "due_date": due.isoformat(),
                 "account_type": accounts[from_acc]["type"],
-                "in_safe_window": in_safe,
+                "in_safe_window": _in_safe_window(due),
             })
             if accounts[from_acc]["type"] in spending_types:
                 spending_future_bills += amt
-                if in_safe:
+                if _in_safe_window(due):
                     safe_bills_spending += amt
 
     # --- Pending income arriving later this cycle (for display in breakdown only) ---
