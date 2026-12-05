@@ -425,3 +425,34 @@ def test_s5_js_banner_and_eoc_use_rounded_checks(app, db_conn, make_user):
     fn = h[h.index("function _updateBanner"):h.index("function _drpEsc")]
     assert "safeSpending >= 1" not in fn and "Math.round((shortfall || 0) * 100) > 0" in fn
     assert "Math.round((_ovSpendingBalance - _futureBillsSpending + _fi) * 100) / 100 + 0" in h
+
+
+# ── Savings transfers follow the selected period ─────────────────────────────
+# Owner decision (4-5 Dec 2026): Safe to Spend follows the selected period.
+# A savings transfer counts only when it falls in (today, period end]. Before,
+# a ~5-day lookahead from today (8670b5d) also counted one just after the
+# period end, and transfers in a month after next were never scanned.
+def test_savings_transfer_after_period_end_not_counted(app, db_conn, make_user):
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 1000.00)
+    rule(db_conn, uid, "Auto save", 150.00, 4, "Current", "")
+    # Sun 29 Nov 2026, manual cycle 1-30 Nov. The transfer is on Fri 4 Dec,
+    # after the period end, so nothing is due in the period:
+    #   Safe = 1,000.00 ; Bills Left 0.00 ; End of cycle 1,000.00
+    f = home_figures(app, c, today=date(2026, 11, 29))
+    assert (f["safe"], f["bills_left"], f["eoc"]) == ("1,000.00", "0.00", "1,000.00"), f
+
+
+def test_savings_transfer_later_in_period_is_counted(app, db_conn, make_user):
+    uid, c = make_user(cycle_start=15)
+    acc(db_conn, uid, "Current", 1000.00)
+    rule(db_conn, uid, "Auto save", 100.00, 5, "Current", "")
+    # Fri 20 Nov 2026, manual cycle 15 Nov - 14 Dec. The transfer on Sat 5 Dec
+    # is inside the period (it used to be missed: only months starting by
+    # today + 5 days were scanned):
+    #   Safe = 1,000 - 100 = 900.00 ; Bills Left 100.00 ; End of cycle 900.00
+    f = home_figures(app, c, today=date(2026, 11, 20))
+    assert (f["safe"], f["bills_left"], f["eoc"]) == ("900.00", "100.00", "900.00"), f
+    ov, cyc = overview(app, uid, today=date(2026, 11, 20))
+    assert (cyc["display_start"], cyc["display_end"]) == (date(2026, 11, 15), date(2026, 12, 14))
+    assert [(b["name"], b["due_date"]) for b in ov["future_bills_list"]] == [("Auto save", "2026-12-05")]

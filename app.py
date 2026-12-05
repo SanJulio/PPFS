@@ -1293,19 +1293,16 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
         if period_end is not None:
             if freq == "monthly":
                 import calendar as _cal3
-                # Look up to 5 days beyond today to catch rules that cross a month boundary
-                _sr_extend = today_date + timedelta(days=5)
-                _sr_fy, _sr_fm = today_date.year, today_date.month
-                while date(_sr_fy, _sr_fm, 1) <= _sr_extend:
-                    dim = _cal3.monthrange(_sr_fy, _sr_fm)[1]
-                    due = date(_sr_fy, _sr_fm, min(rule["day"], dim))
-                    in_period = today_date < due <= period_end
-                    # Also include if exactly 5 days out (rule crosses into next month near month-end)
-                    near_term = due > today_date + timedelta(days=4) and due <= _sr_extend
-                    if today_date < due and (in_period or near_term):
+                # Every occurrence in (today, period_end], scanning the same
+                # months as bills. Owner decision (4-5 Dec 2026): Safe to
+                # Spend follows the selected period, so a transfer due after
+                # period_end is not counted (the old ~5-day lookahead counted
+                # one), and one due in a later month inside the period is.
+                for (_ey, _em) in future_check_months:
+                    dim = _cal3.monthrange(_ey, _em)[1]
+                    due = date(_ey, _em, min(rule["day"], dim))
+                    if today_date < due <= period_end:
                         sr_candidates.append(due)
-                    _sr_fm = _sr_fm + 1 if _sr_fm < 12 else 1
-                    _sr_fy = _sr_fy if _sr_fm > 1 else _sr_fy + 1
         else:
             if rule["day"] > current_day:
                 import calendar as _cal3

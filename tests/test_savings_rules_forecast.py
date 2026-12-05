@@ -163,6 +163,17 @@ class TestSnapshotSavingsRules:
 
 class TestOverviewSavingsRules:
 
+    # Frozen to Wed 11 Nov 2026. These place a transfer at today + 5 days and
+    # expect it inside this month's period; with the real date, in a month's
+    # last days that lands next month. Owner decision (4-5 Dec 2026): Safe to
+    # Spend follows the selected period, so a transfer after the period end
+    # is (correctly) not counted - see test_audit_money_oracles.py.
+    @pytest.fixture(autouse=True)
+    def _frozen_mid_month(self):
+        from tests.audit_clock import frozen_today
+        with frozen_today(date(2026, 11, 11)):
+            yield
+
     def _get_overview(self, auth_client):
         """Fetch the home page and extract overview from the rendered context via /api/overview."""
         start = date.today().replace(day=1).isoformat()
