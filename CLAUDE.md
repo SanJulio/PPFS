@@ -215,7 +215,7 @@ get_next_cycle_start(user_id: int, today: date | None = None) -> date | None
 - `mode_used` — `'automatic'` or `'manual'`
 - `primary_source_name` — name of the income source used in automatic mode, or `None`
 
-**Critical distinction**: `display_end` governs what the Financial Overview shows. `safe_boundary` governs which bills are deducted from safe-to-spend. These are different for weekly/fortnightly users — never conflate them.
+**Critical distinction**: `display_end` governs what the Financial Overview shows. Safe to Spend follows the selected period's end (`display_end` on the default view and after Reset); `safe_boundary` (the day before the next payday) no longer limits it. These are different for weekly/fortnightly users — never conflate them.
 
 **Modes**:
 - `automatic` — powered by the user's primary income source (`is_primary=1` on `income` table). `display_start` = last payday; `safe_boundary` = next payday - 1.
