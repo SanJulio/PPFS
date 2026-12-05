@@ -466,7 +466,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
   </div>
   {% endif %}
 
-  <div id="spendBanner">{% if balances and monthly.income_received > 0 %}{% set _bns = namespace(name='', bal=0) %}{% for _a in overview.spending_accounts + (overview.savings_accounts | selectattr('savings_type', 'ne', 'fixed') | list) %}{% if _a.balance > _bns.bal %}{% set _bns.name = _a.name %}{% set _bns.bal = _a.balance %}{% endif %}{% endfor %}{% if overview.safe_spending > monthly.income_received * 0.15 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#d1fae5;font-size:14px;font-weight:600;color:#065f46;padding-left:14px!important;padding-right:14px!important;">✅ You are on track this month. Safe to spend is £{{ overview.safe_spending|moneyfmt }}.</div>{% elif overview.shortfall <= 0 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fff3cd;font-size:14px;font-weight:600;color:#856404;padding-left:14px!important;padding-right:14px!important;">⚠️ Looking tight this month. You have £{{ overview.safe_spending|moneyfmt }} safe to spend {% if show_payday_countdown %}before your next payday{% else %}this cycle{% endif %}.{% if _bns.name %} Consider moving money from {{ _bns.name }} to give yourself more breathing room.{% endif %}</div>{% else %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fde8e8;font-size:14px;font-weight:600;color:#991b1b;padding-left:14px!important;padding-right:14px!important;">❌ Watch your spending this month. Your upcoming bills exceed your available balance by £{{ overview.shortfall|moneyfmt }}.{% if _bns.name %} Moving £{{ overview.shortfall|moneyfmt }} from {{ _bns.name }} would cover the shortfall.{% endif %}</div>{% endif %}{% endif %}</div>
+  <div id="spendBanner">{% if balances and monthly.income_received > 0 %}{% set _bns = namespace(name='', bal=0) %}{% for _a in overview.spending_accounts + (overview.savings_accounts | selectattr('savings_type', 'ne', 'fixed') | list) %}{% if _a.balance > _bns.bal %}{% set _bns.name = _a.name %}{% set _bns.bal = _a.balance %}{% endif %}{% endfor %}{% if overview.safe_spending > monthly.income_received * 0.15 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#d1fae5;font-size:14px;font-weight:600;color:#065f46;padding-left:14px!important;padding-right:14px!important;">✅ You are on track this month. Safe to spend is £{{ overview.safe_spending|moneyfmt }}.</div>{% elif overview.shortfall <= 0 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fff3cd;font-size:14px;font-weight:600;color:#856404;padding-left:14px!important;padding-right:14px!important;">⚠️ Looking tight this month. You have £{{ overview.safe_spending|moneyfmt }} safe to spend until {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }}.{% if _bns.name %} Consider moving money from {{ _bns.name }} to give yourself more breathing room.{% endif %}</div>{% else %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fde8e8;font-size:14px;font-weight:600;color:#991b1b;padding-left:14px!important;padding-right:14px!important;">❌ Watch your spending this month. Your upcoming bills exceed your available balance by £{{ overview.shortfall|moneyfmt }}.{% if _bns.name %} Moving £{{ overview.shortfall|moneyfmt }} from {{ _bns.name }} would cover the shortfall.{% endif %}</div>{% endif %}{% endif %}</div>
 
   {% if not user_verified %}
   <div class="alert rounded-4 mb-3" style="background:#fff3cd; border:none;">
@@ -595,14 +595,14 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
             <span class="amount-private" style="font-size:13px;">£{{ overview.spending_balance|moneyfmt }}</span>
           </div>
           <div id="safe-bills-row" class="d-flex justify-content-between align-items-center border-bottom safe-bkdn-row" onclick="openBillBreakdown()" style="padding:10px 0;cursor:pointer;">
-            <span style="font-size:13px;color:#374151;">Bills remaining</span>
+            <span id="safe-bills-label" style="font-size:13px;color:#374151;">Bills due by {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }}</span>
             <div class="d-flex align-items-center" style="gap:6px;">
               <span id="safe-bills-remaining-val" class="amount-private text-danger" style="font-size:13px;">−£{{ overview.future_bills_spending|moneyfmt }}</span>
               <span style="font-size:13px;color:#d1d5db;">›</span>
             </div>
           </div>
           <div id="safe-income-row" class="d-flex justify-content-between align-items-center border-bottom safe-bkdn-row" onclick="openIncomeBreakdown()" {% if overview.future_income == 0 %}style="display:none;padding:10px 0;cursor:pointer;"{% else %}style="padding:10px 0;cursor:pointer;"{% endif %}>
-            <span style="font-size:13px;color:#374151;">Income still due</span>
+            <span id="safe-income-label" style="font-size:13px;color:#374151;">Income due by {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }}</span>
             <div class="d-flex align-items-center" style="gap:6px;">
               <span id="safe-income-due-val" class="amount-private text-success" style="font-size:13px;">+£{{ overview.future_income|moneyfmt }}</span>
               <span style="font-size:13px;color:#d1d5db;">›</span>
@@ -1395,7 +1395,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
     </a>
   </div>
 </nav>
-<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"untilPhrase":{{ ('before your next payday' if show_payday_countdown else 'this cycle') | tojson }}}</script>
+<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"untilPhrase":{{ ('until ' ~ cycle_end_date.day ~ ' ' ~ cycle_end_date.strftime('%b')) | tojson }}}</script>
 <script>
 // Toggle button to show/hide financial figures
 const privateCards = [document.getElementById('overviewCard')];
@@ -2078,6 +2078,13 @@ function _applyOverviewData(d, start, end) {
   document.getElementById('future-bills-val').textContent = '£' + _fmtGBP(_futureBillsSpending);
   var brEl = document.getElementById('safe-bills-remaining-val');
   if (brEl) brEl.textContent = '−£' + _fmtGBP(_futureBillsSpending);
+
+  // Breakdown labels and banner wording follow the selected period's end
+  var blLbl = document.getElementById('safe-bills-label');
+  if (blLbl) blLbl.textContent = 'Bills due by ' + d.display_end;
+  var inLbl = document.getElementById('safe-income-label');
+  if (inLbl) inLbl.textContent = 'Income due by ' + d.display_end;
+  _ovInitData.untilPhrase = 'until ' + d.display_end;
 
   // Income still due (Safe to Spend breakdown) — show/hide and update value
   var incRow = document.getElementById('safe-income-row');

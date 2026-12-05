@@ -2347,27 +2347,19 @@ def api_overview():
         }
     ov = calculate_financial_overview(accounts, period_end=end)
 
-    # Filter future bills/income to those whose date falls on or after the selected start.
-    # calculate_financial_overview always uses today as the lower bound; when the custom
-    # start is in the future we need to drop items that fall between today and start.
-    start_iso = start.isoformat()
-    filtered_bills = [b for b in ov["future_bills_list"] if b.get("due_date", "") >= start_iso]
-    filtered_bills_total = sum(b["amount"] for b in filtered_bills)
-    # Spending-account-linked only - what the Bills Left headline should
-    # show (see calculate_financial_overview's future_bills_spending).
-    filtered_bills_spending_total = sum(b["amount"] for b in filtered_bills if b.get("account_type") in ("current", "cash"))
-    filtered_income = [i for i in ov["future_income_list"] if i.get("date", "") >= start_iso]
-
+    # Owner decision (4-5 Dec 2026): Safe to Spend counts from today to the
+    # selected period's end, whatever the selected start. The lists and Bills
+    # Left use the same items as the number, so list and number add up.
     return jsonify({
         "income_received": monthly["income_received"],
         "income_list": monthly["income_list"],
         "scheduled": monthly["scheduled"],
         "bills_list": monthly["bills_list"],
-        "future_bills": filtered_bills_total,
-        "future_bills_spending": filtered_bills_spending_total,
-        "future_bills_list": filtered_bills,
+        "future_bills": ov["future_bills"],
+        "future_bills_spending": ov["future_bills_spending"],
+        "future_bills_list": ov["future_bills_list"],
         "future_income": ov["future_income"],
-        "future_income_list": filtered_income,
+        "future_income_list": ov["future_income_list"],
         "safe_spending": ov["safe_spending"],
         "shortfall": ov["shortfall"],
         "display_start": f"{start.day} {start.strftime('%b')}",

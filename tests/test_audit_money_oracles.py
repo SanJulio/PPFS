@@ -456,3 +456,50 @@ def test_savings_transfer_later_in_period_is_counted(app, db_conn, make_user):
     ov, cyc = overview(app, uid, today=date(2026, 11, 20))
     assert (cyc["display_start"], cyc["display_end"]) == (date(2026, 11, 15), date(2026, 12, 14))
     assert [(b["name"], b["due_date"]) for b in ov["future_bills_list"]] == [("Auto save", "2026-12-05")]
+
+
+# ── Panel, lists and number use the same period end ─────────────────────────
+# Owner decision (4-5 Dec 2026): Safe to Spend follows the selected period,
+# counting from today to the period's end.
+def _home_html(app, client, today=TODAY):
+    with frozen_today(today), app.app_context():
+        return client.get("/").get_data(as_text=True)
+
+
+def test_panel_wording_follows_period_end(app, db_conn, make_user):
+    uid, c = make_user()
+    _seed_s1(db_conn, uid)
+    html = _home_html(app, c)
+    # S1: manual cycle 1-30 Nov
+    assert re.search(r'id="safe-bills-label"[^>]*>Bills due by 30 Nov<', html)
+    assert re.search(r'id="safe-income-label"[^>]*>Income due by 30 Nov<', html)
+    assert '"untilPhrase":"until 30 Nov"' in html.replace(": ", ":")
+    assert "before your next payday" not in html
+
+
+def test_api_overview_future_start_counts_from_today(app, db_conn, make_user):
+    """A selected start after today doesn't drop items between today and the
+    start: the number counts from today, so the lists and Bills Left do too."""
+    uid, c = make_user()
+    _seed_s1(db_conn, uid)
+    with frozen_today(TODAY), app.app_context():
+        d = c.get("/api/overview?start=2026-11-20&end=2026-11-30").get_json()
+    # Same end as S1's cycle, so the S1 oracle figures: Safe 2,286.12,
+    # Bills Left (spending) 988.49, Income 2,000.00
+    approx(d["safe_spending"], 2286.12)
+    approx(d["future_bills_spending"], 988.49)
+    approx(d["future_income"], 2000.00)
+    spend_items = [b for b in d["future_bills_list"] if b["account_type"] in ("current", "cash")]
+    approx(sum(b["amount"] for b in spend_items), 988.49)
+    approx(sum(i["amount"] for i in d["future_income_list"]), 2000.00)
+    assert "2026-11-12" in [b["due_date"] for b in spend_items]          # Water, before the selected start
+    assert d["display_end"] == "30 Nov"
+
+
+def test_panel_js_rewords_from_period_end(app, db_conn, make_user):
+    uid, c = make_user()
+    acc(db_conn, uid, "Current", 100.00)
+    html = _home_html(app, c)
+    js = html[html.index("function _applyOverviewData"):html.index("function _getBestAccount")]
+    assert "'Bills due by ' + d.display_end" in js and "'Income due by ' + d.display_end" in js
+    assert "_ovInitData.untilPhrase = 'until ' + d.display_end" in js
