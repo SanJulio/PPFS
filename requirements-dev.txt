@@ -1,3 +1,7 @@
 # Dev/test-only dependencies. Never add these to requirements.txt (Render installs that).
+# This file pulls in the app's own requirements, so CI's browser job installs only this file.
 # Browser E2E tests: RUN_E2E=1 python -m pytest tests/e2e
+-r requirements.txt
+pytest
+pytest-mock
 playwright==1.61.0
