@@ -129,25 +129,72 @@ def db(live_server):
     return conn
 
 
-@pytest.fixture
-def e2e_user(live_server):
-    """A verified throwaway user with one current account; deleted afterwards."""
+PER_USER_TABLES = ("transactions", "accounts", "scheduled_expenses", "income", "savings_rules", "future_events",
+                   "goal_contributions", "goals", "investments", "investment_updates", "balance_adjustments",
+                   "cycle_overrides", "bank_connections", "analytics_events")
+
+# The one user each run logs in as, and its saved browser session. The real
+# login form is used once (_worker_login); every test then opens its pages
+# with that saved session instead of logging in again.
+_WORKER = {"id": None, "email": None, "state": None}
+_LOGGED_IN_PAGES = {}     # id(page) -> email the page's context is logged in as
+
+
+def _wipe(conn, uid):
+    for t in PER_USER_TABLES:
+        conn.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
+    conn.execute("DELETE FROM users WHERE id=?", (uid,))
+
+
+def _insert_user(conn, email, uid=None):
     from werkzeug.security import generate_password_hash
-    conn = db(live_server)
-    email = f"e2e+{uuid.uuid4().hex[:8]}@example.com"
     cur = conn.execute(
-        "INSERT INTO users (email,password,created_at,verified,display_name,fallback_entitlement,show_welcome_modal,onboarding_dismissed) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (email, generate_password_hash(PASSWORD), "2026-01-01", 1, "E2E", "legacy_free", 0, 1))
-    uid = cur.lastrowid
+        "INSERT INTO users (id,email,password,created_at,verified,display_name,fallback_entitlement,show_welcome_modal,onboarding_dismissed) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (uid, email, generate_password_hash(PASSWORD), "2026-01-01", 1, "E2E", "legacy_free", 0, 1))
+    return cur.lastrowid
+
+
+@pytest.fixture(scope="session")
+def _worker_user(live_server):
+    conn = db(live_server)
+    email = f"e2e+worker-{uuid.uuid4().hex[:8]}@example.com"
+    uid = _insert_user(conn, email)
+    _WORKER.update(id=uid, email=email)
+    try:
+        yield {"id": uid, "email": email}
+    finally:
+        _wipe(conn, uid)
+        conn.close()
+
+
+@pytest.fixture(scope="session")
+def _worker_login(live_server, browser, _worker_user):
+    """The run's one real login through the login form; its cookies are reused."""
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    _form_login(page, live_server["url"], {**_worker_user, "password": PASSWORD})
+    assert "/login" not in page.url, "the one-off worker login failed"
+    _WORKER["state"] = ctx.storage_state()
+    ctx.close()
+    yield _WORKER["state"]
+    _WORKER["state"] = None
+
+
+@pytest.fixture
+def e2e_user(live_server, _worker_user, _worker_login):
+    """A fresh verified user with one current account. It is the run's logged-
+    in worker user, wiped and recreated with the same id and email, so each
+    test still starts from clean data but pages open already logged in."""
+    conn = db(live_server)
+    uid, email = _worker_user["id"], _worker_user["email"]
+    _wipe(conn, uid)
+    _insert_user(conn, email, uid=uid)
     conn.execute("INSERT INTO accounts (name,balance,type,active,user_id,include_in_overview) VALUES (?,?,?,?,?,?)",
                  ("Current", 1000.0, "current", 1, uid, 1))
     yield {"id": uid, "email": email, "password": PASSWORD, "conn": conn}
-    for t in ("transactions", "accounts", "scheduled_expenses", "income", "savings_rules", "future_events",
-              "goal_contributions", "goals", "investments", "investment_updates", "balance_adjustments",
-              "cycle_overrides", "bank_connections", "analytics_events"):
+    for t in PER_USER_TABLES:
         conn.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
-    conn.execute("DELETE FROM users WHERE id=?", (uid,))
     conn.close()
 
 
@@ -155,16 +202,30 @@ def _abort_google_login(route):
     route.abort()
 
 
-def new_page(browser, viewport="desktop"):
-    ctx = browser.new_context(viewport=VIEWPORTS[viewport])
+def new_page(browser, viewport="desktop", logged_in=True):
+    """A new browser context and page. When the run's worker login exists the
+    context starts with its saved session (pass logged_in=False for a
+    logged-out visitor)."""
+    state = _WORKER["state"] if logged_in else None
+    ctx = browser.new_context(viewport=VIEWPORTS[viewport], storage_state=state)
     for host in GOOGLE_LOGIN_HOSTS:
         ctx.route(f"**://{host}/**", _abort_google_login)
     page = ctx.new_page()
     page.on("dialog", lambda d: d.accept())
+    if state:
+        _LOGGED_IN_PAGES[id(page)] = _WORKER["email"]
     return ctx, page
 
 
 def login(page, base, user):
+    """Log in as user. A page opened with the run's saved session is already
+    logged in as the worker user, so there is nothing to do."""
+    if _LOGGED_IN_PAGES.get(id(page)) == user["email"]:
+        return
+    _form_login(page, base, user)
+
+
+def _form_login(page, base, user):
     page.goto(f"{base}/login")
     page.fill("input[name=email]", user["email"])
     page.fill("input[name=password]", user["password"])
