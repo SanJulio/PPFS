@@ -36,6 +36,10 @@ CSRF_TOKEN = "test-csrf-fixed-token"
 # Production schema uses SERIAL PRIMARY KEY (Postgres auto-increment).
 # SQLite does not recognise SERIAL so id stays NULL — INTEGER PRIMARY KEY
 # AUTOINCREMENT is required for rows to get integer IDs that WHERE id=? can match.
+def pytest_configure(config):
+    config.addinivalue_line("markers", "smoke: the short browser journeys CI runs on every push (RUN_E2E=1 pytest tests/e2e -m smoke)")
+
+
 def _create_test_schema(db_path: Path):
     conn = sqlite3.connect(str(db_path), isolation_level=None)
     conn.execute("PRAGMA journal_mode=WAL")
