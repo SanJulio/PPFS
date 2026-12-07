@@ -829,6 +829,9 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
           <div class="progress rounded-pill" style="height:7px;background:#e9ecef;">
             <div class="progress-bar rounded-pill goal-progress-bar" data-pct="{{ g.progress.progress_pct }}" data-color="{{ d.bar_color if d else '' }}"></div>
           </div>
+          {% if d and d.overdue_remaining is not none %}
+          <div class="goal-overdue-line" style="font-size:11px;margin-top:3px;"><span class="text-danger">Target date has passed — £{{ d.overdue_remaining|moneyfmt }} still needed.</span></div>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

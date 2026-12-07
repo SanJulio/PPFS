@@ -4965,6 +4965,16 @@ def _build_goal_display(g):
                 if gap > 0:
                     extra_monthly_needed = round(gap, 2)
 
+    # "Target date has passed - £X still needed" for an unfinished goal whose
+    # target date is today or past. Same rule and remaining amount as the
+    # Add/Edit Goal popup (_suggest_goal_pace overdue); computed here because
+    # Home's goals have no g["pace"]. No pace or per-month figure is implied.
+    overdue_remaining = None
+    if g.get("status") != "completed" and g.get("target_date"):
+        _due = _suggest_goal_pace(progress["target_amount"], progress["progress_amount"], g.get("target_date"))
+        if _due and _due.get("overdue") and _due["remaining_amount"] > 0:
+            overdue_remaining = _due["remaining_amount"]
+
     return {
         "icon_emoji": icon_emoji,
         "icon_bg": icon_bg,
@@ -4976,6 +4986,7 @@ def _build_goal_display(g):
         "pace_label": pace_label,
         "months_behind": months_behind,
         "extra_monthly_needed": extra_monthly_needed,
+        "overdue_remaining": overdue_remaining,
     }
 
 

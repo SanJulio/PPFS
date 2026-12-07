@@ -1012,6 +1012,10 @@ input, select { border-radius: 12px !important; padding: 12px !important; font-s
             {% if g.target_date %} · {% endif %}<span style="color:#9ca3af;">not enough recent activity yet to estimate a pace</span>
           {% endif %}
         </div>
+        {#- Same wording and style as the Add/Edit Goal popup's overdue message #}
+        {% if d.overdue_remaining is not none %}
+        <div class="small mb-2 goal-overdue-line"><span class="text-danger">Target date has passed — £{{ d.overdue_remaining|moneyfmt }} still needed.</span></div>
+        {% endif %}
 
         {% if g.status == 'active' %}
         <div class="mt-2 pt-2" style="border-top:1px dashed #ddd;">
