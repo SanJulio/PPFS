@@ -252,6 +252,11 @@ def app(tmp_path_factory):
     db_path = tmp_path_factory.mktemp("db") / "test.db"
 
     import database
+    # database.py runs load_dotenv() on import, which puts a local .env's
+    # DATABASE_URL back into the environment. Clear it again so nothing in
+    # the test process can reach a real database through it.
+    os.environ.pop("DATABASE_URL", None)
+    database.DATABASE_URL = None
     database.DB_PATH = db_path
     database.USE_POSTGRES = False
 

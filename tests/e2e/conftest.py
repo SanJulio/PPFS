@@ -10,9 +10,15 @@ Serves the *same* disposable-SQLite Flask app the unit suite uses (tests/
 conftest.py's session-scoped `app` fixture) on a throwaway localhost port.
 For the server's whole lifetime:
   - Brevo email senders are replaced with recorders (nothing is sent),
-  - requests.get/post raise for any non-localhost URL,
-  - the Stripe SDK calls the app makes raise unless a test overrides them.
-No staging or production database is involved.
+  - requests.get/post and every requests.Session request (which covers the
+    Google login metadata fetch) raise for any non-localhost URL,
+  - the Stripe SDK calls the app makes raise unless a test overrides them,
+  - bank holidays are pinned (tests/audit_clock.BANK_HOLIDAYS), so gov.uk
+    is never fetched,
+  - every browser context aborts requests to Google's login domains.
+No staging or production database is involved. Before anything starts,
+tests/e2e/safety.py refuses to run if the environment or .env holds a live
+Stripe key, a Brevo key or the production database host.
 """
 import os
 import sqlite3
@@ -23,12 +29,20 @@ from unittest import mock
 
 import pytest
 
+from tests.e2e.safety import refusal_message, unsafe_environment
+
 if os.environ.get("RUN_E2E") != "1":
     collect_ignore_glob = ["test_*.py"]
+else:
+    _problems = unsafe_environment()
+    if _problems:
+        raise pytest.UsageError(refusal_message(_problems))
 
 ARTIFACTS = Path(__file__).parent / "artifacts"
 VIEWPORTS = {"desktop": {"width": 1280, "height": 800}, "mobile": {"width": 412, "height": 915}}
 PASSWORD = "E2ePass1!x"
+GOOGLE_LOGIN_HOSTS = ("accounts.google.com", "oauth2.googleapis.com", "openidconnect.googleapis.com",
+                      "www.googleapis.com")
 
 
 class _Blocked(Exception):
@@ -43,12 +57,27 @@ def _guard_http(real):
     return _call
 
 
+def _local(url):
+    return "://localhost" in str(url) or "://127.0.0.1" in str(url)
+
+
 @pytest.fixture(scope="session")
 def live_server(app):
     import requests
     import stripe
     from werkzeug.serving import make_server
+    import income_engine
     from app import limiter
+    from tests.audit_clock import BANK_HOLIDAYS
+
+    real_session_request = requests.Session.request
+
+    def guarded_session_request(self, method, url, *a, **kw):
+        # Every requests.Session call, e.g. authlib fetching Google's
+        # login metadata for /auth/google
+        if _local(url):
+            return real_session_request(self, method, url, *a, **kw)
+        raise _Blocked(f"outbound HTTP blocked in E2E: {method} {url}")
 
     sent_emails = []
     patches = [
@@ -60,6 +89,11 @@ def live_server(app):
         mock.patch.object(stripe.checkout.Session, "retrieve", side_effect=_Blocked("stripe blocked")),
         mock.patch.object(stripe.Subscription, "retrieve", side_effect=_Blocked("stripe blocked")),
         mock.patch.object(stripe.billing_portal.Session, "create", side_effect=_Blocked("stripe blocked")),
+        # Account deletion cancels a customer's subscriptions
+        mock.patch.object(stripe.Subscription, "list", side_effect=_Blocked("stripe blocked")),
+        mock.patch.object(stripe.Subscription, "cancel", side_effect=_Blocked("stripe blocked")),
+        mock.patch.object(requests.Session, "request", guarded_session_request),
+        mock.patch.object(income_engine, "get_bank_holidays", return_value=set(BANK_HOLIDAYS)),
     ]
     for p in patches:
         p.start()
@@ -117,8 +151,14 @@ def e2e_user(live_server):
     conn.close()
 
 
+def _abort_google_login(route):
+    route.abort()
+
+
 def new_page(browser, viewport="desktop"):
     ctx = browser.new_context(viewport=VIEWPORTS[viewport])
+    for host in GOOGLE_LOGIN_HOSTS:
+        ctx.route(f"**://{host}/**", _abort_google_login)
     page = ctx.new_page()
     page.on("dialog", lambda d: d.accept())
     return ctx, page
