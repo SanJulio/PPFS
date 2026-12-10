@@ -57,8 +57,10 @@ def _panel(page):
     }""")
 
 
-# S1, default cycle 1-30 Nov (see test_s1_home_figures_match_hand_worked_oracle)
-S1_PANEL = {"safe": "£2,286.12", "bills_left": "£988.49", "bills": "−£988.49", "income": "+£2,000.00", "eoc": "£2,286.12"}
+# S1, default cycle 1-30 Nov (see test_s1_home_figures_match_hand_worked_oracle).
+# Owner decision 10 Dec 2026: Safe is the lowest point, 1,274.61 - 0.01 (Water,
+# 12 Nov) - 850 (Rent, 16 Nov) - 50 (Auto-save, 20 Nov) = 374.60 on 20 Nov.
+S1_PANEL = {"safe": "£374.60", "bills_left": "£988.49", "bills": "−£988.49", "income": "+£2,000.00", "eoc": "£2,286.12"}
 
 
 @pytest.mark.parametrize("viewport", VIEWPORTS)
@@ -150,7 +152,8 @@ def test_date_picker_apply_and_reset(live_server, browser, s1_user, viewport):
             ctx.close()
     assert initial == S1_PANEL
     # 11-20 Nov: Rent 850 (Mon 16) + Water 0.01 (Thu 12) + Auto-save 50 (Fri 20) = 900.01;
-    # Salary (25th) and Gift (25th) fall outside. Safe = 1,274.61 - 900.01 = 374.60
+    # Salary (25th) and Gift (25th) fall outside. End of cycle = 1,274.61 - 900.01
+    # = 374.60, and the lowest point is that same 20 Nov figure.
     assert custom == {"safe": "£374.60", "bills_left": "£900.01", "bills": "−£900.01", "income": "+£0.00", "eoc": "£374.60"}
     assert label == "11 Nov – 20 Nov"
     assert reset == S1_PANEL and reset_label == "1 Nov – 30 Nov"

@@ -16,8 +16,11 @@ cycle 4 Dec - 2 Jan. Hand-worked day by day:
     Fri 25 Dec  +422.03 pay                                        991.60
     Fri  1 Jan  +422.03 pay, -52.35 Council tax                  1,361.28
 
-Whole cycle: Safe 461.80 + 1,688.12 - 788.64 = 1,361.28 (= End of cycle).
-4-11 Dec:    Safe 461.80 + 422.03 - 71.29 = 812.54; lowest 390.51 on 9 Dec.
+Owner decision 10 Dec 2026: the Safe to Spend headline is the lowest point
+in the selected period; End of cycle stays its own row.
+Whole cycle: Safe 262.54 on 15 Dec ; End of cycle 461.80 + 1,688.12 - 788.64 = 1,361.28.
+4-11 Dec:    Safe 390.51 on 9 Dec ; End of cycle 461.80 + 422.03 - 71.29 = 812.54.
+Reducing Safe to Spend (to 15 Dec): 461.80 + 422.03 - 621.29 = 262.54.
 """
 from datetime import date
 
@@ -31,12 +34,18 @@ BILLS = [("Render", 5.95, 7), ("Blink Camera", 2.99, 7), ("ChatGPT", 18.00, 7), 
          ("Gym", 32.36, 9), ("Rent", 550.00, 15), ("Phone", 25.00, 18), ("Energy", 90.00, 22),
          ("Council tax", 52.35, 1)]
 
-CYCLE_PANEL = {"safe": "£1,361.28", "bills_label": "Bills due by 2 Jan", "bills": "−£788.64",
+CYCLE_PANEL = {"safe": "£262.54", "bills_label": "Bills due by 2 Jan", "bills": "−£788.64",
                "income_label": "Income due by 2 Jan", "income": "+£1,688.12", "eoc": "£1,361.28",
-               "lowest": "Lowest point: £262.54 on 15 Dec (after Rent)", "bills_left": "£788.64"}
-WEEK_PANEL = {"safe": "£812.54", "bills_label": "Bills due by 11 Dec", "bills": "−£71.29",
+               "note": "Lowest point on 15 Dec (after Rent)", "bills_left": "£788.64"}
+WEEK_PANEL = {"safe": "£390.51", "bills_label": "Bills due by 11 Dec", "bills": "−£71.29",
               "income_label": "Income due by 11 Dec", "income": "+£422.03", "eoc": "£812.54",
-              "lowest": "Lowest point: £390.51 on 9 Dec (after Gym)", "bills_left": "£71.29"}
+              "note": "Lowest point on 9 Dec (after Gym)", "bills_left": "£71.29"}
+# Reducing Safe to Spend (to 15 Dec), sorted by date then name
+CYCLE_REDUCING = [("Blink Camera", "7 Dec", "−£2.99"), ("ChatGPT", "7 Dec", "−£18.00"),
+                  ("Render", "7 Dec", "−£5.95"), ("Spotify", "7 Dec", "−£11.99"),
+                  ("Gym", "9 Dec", "−£32.36"), ("Wages", "11 Dec", "+£422.03"), ("Rent", "15 Dec", "−£550.00")]
+# 4-11 Dec: to 9 Dec, 461.80 - 71.29 = 390.51
+WEEK_REDUCING = CYCLE_REDUCING[:5]
 
 
 @pytest.fixture
@@ -71,7 +80,7 @@ def _panel(page):
         const t = id => document.getElementById(id).textContent.replace(/\\s+/g, ' ').trim();
         return {safe: t('safe-spending-val'), bills_label: t('safe-bills-label'), bills: t('safe-bills-remaining-val'),
                 income_label: t('safe-income-label'), income: t('safe-income-due-val'), eoc: t('safe-eoc-val'),
-                lowest: t('safe-lowest-text'), bills_left: t('future-bills-val')};
+                note: t('safe-spending-note'), bills_left: t('future-bills-val')};
     }""")
 
 
@@ -99,13 +108,15 @@ def test_first_render(live_server, browser, screen_user, viewport):
         try:
             _home(page, live_server["url"], screen_user)
             panel = _panel(page)
+            # the headline and its explanatory line show without opening the tile
+            note_visible = page.is_visible("#safe-spending-note")
             page.click("[onclick=\"toggleTile('safe')\"]")
-            lowest_visible = page.is_visible("#safe-lowest-row")
+            old_row = page.locator("#safe-lowest-row").count()
             shot(page, f"sts_period_first_render_{viewport}")
         finally:
             ctx.close()
     assert panel == CYCLE_PANEL
-    assert lowest_visible
+    assert note_visible and old_row == 0
     assert not errors.items, errors.items
 
 
@@ -127,6 +138,29 @@ def test_custom_range_then_reset(live_server, browser, screen_user, viewport):
     assert not errors.items, errors.items
 
 
+def _sts_popup(page):
+    """The bills popup's Safe to Spend sum, read by class (headings are
+    uppercased by CSS, so inner_text would change their case)."""
+    return page.evaluate("""() => {
+        const t = el => el.textContent.replace(/\\s+/g, ' ').trim();
+        const q = sel => Array.from(document.querySelectorAll('#breakdownList ' + sel));
+        const row = el => Array.from(el.children).map(t).join(' ');
+        return {
+            balance: q('.sts-balance-row').map(row),
+            items: q('.sts-item-row').map(el => {
+                const d = el.querySelectorAll(':scope > div > div');
+                return [t(d[0]), t(d[1]).split(' · ')[1], t(el.querySelector('span'))];
+            }),
+            total: q('.sts-total-row').map(row),
+            text: t(document.getElementById('breakdownList')),
+        };
+    }""")
+
+
+def _sorted(items):
+    return sorted((tuple(i) for i in items), key=lambda r: (int(r[1].split()[0]), r[0]))
+
+
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
 def test_breakdown_popups(live_server, browser, screen_user, viewport):
     with frozen_today(TODAY):
@@ -141,8 +175,18 @@ def test_breakdown_popups(live_server, browser, screen_user, viewport):
                 page.wait_for_selector("#breakdownModal", state="visible")
                 popups[key] = (page.inner_text("#breakdownTitle"), page.inner_text("#breakdownList"),
                                page.inner_text("#breakdownTotal"))
+                if key == "bills":
+                    sts = _sts_popup(page)
                 page.evaluate("_closeBreakdown()")
                 page.wait_for_selector("#breakdownModal", state="hidden")
+            # after choosing 4-11 Dec the popup's sum follows the new low (9 Dec)
+            _apply_range(page, "2026-12-04", "2026-12-11")
+            if not page.is_visible("#safe-bills-row"):
+                page.click("[onclick=\"toggleTile('safe')\"]")
+            page.click("#safe-bills-row")
+            page.wait_for_selector("#breakdownModal", state="visible")
+            week_sts = _sts_popup(page)
+            page.evaluate("_closeBreakdown()")
         finally:
             ctx.close()
     title, items, total = popups["bills"]
@@ -150,6 +194,16 @@ def test_breakdown_popups(live_server, browser, screen_user, viewport):
     for name, _amount, _day in BILLS:
         assert name in items, name
     assert "788.64" in total                       # 71.29 + 550 + 25 + 90 + 52.35
+    # balance + income - bills to the lowest point = the headline
+    assert sts["balance"] == ["Balance today £461.80"]
+    assert _sorted(sts["items"]) == CYCLE_REDUCING
+    assert sts["total"] == ["Safe to Spend £262.54"]
+    later = sts["text"][sts["text"].index("Later in this period"):]
+    assert all(n in later for n in ("Phone", "Energy", "Council tax")) and "Rent" not in later
+    assert week_sts["balance"] == ["Balance today £461.80"]
+    assert _sorted(week_sts["items"]) == WEEK_REDUCING
+    assert week_sts["total"] == ["Safe to Spend £390.51"]
+    assert "Later in this period" not in week_sts["text"]
     title, items, total = popups["income"]
     assert title == "Income still due"
     assert items.count("Wages") == 4               # 11, 18, 25 Dec and 1 Jan
@@ -158,20 +212,22 @@ def test_breakdown_popups(live_server, browser, screen_user, viewport):
 
 
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
-def test_lowest_point_links_to_future_balances(live_server, browser, screen_user, viewport):
+def test_explanatory_line_and_short_by(live_server, browser, screen_user, viewport):
+    """Rent 900: 812.54 - 900.00 = -87.46 on 15 Dec, so the headline reads
+    "Short by £87.46 on 15 Dec" in red; End of cycle 1,361.28 - 350 = 1,011.28."""
+    screen_user["conn"].execute("UPDATE scheduled_expenses SET amount=900.00 WHERE user_id=? AND name='Rent'",
+                                (screen_user["id"],))
     with frozen_today(TODAY):
         ctx, page = new_page(browser, viewport)
         errors = _Errors(page)
         try:
             _home(page, live_server["url"], screen_user)
-            page.click("[onclick=\"toggleTile('safe')\"]")
-            page.click("#safe-lowest-row")
-            page.wait_for_selector("#tabFuture", state="visible")
-            overview_hidden = not page.is_visible("#tabOverview")
-            page.wait_for_function("!document.getElementById('snapshotResults').innerText.includes('Loading')")
-            future = page.inner_text("#snapshotResults")
+            panel = _panel(page)
+            colour = page.evaluate("getComputedStyle(document.getElementById('safe-spending-val')).color")
+            shot(page, f"sts_short_by_{viewport}")
         finally:
             ctx.close()
-    assert overview_hidden
-    assert "Failed to load" not in future and "Current" in future
+    assert (panel["safe"], panel["note"], panel["eoc"]) == \
+           ("Short by £87.46 on 15 Dec", "Lowest point on 15 Dec (after Rent)", "£1,011.28")
+    assert colour == "rgb(220, 53, 69)"      # Bootstrap text-danger
     assert not errors.items, errors.items

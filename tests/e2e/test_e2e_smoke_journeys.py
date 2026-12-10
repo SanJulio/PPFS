@@ -3,7 +3,7 @@ The three smoke journeys: the short browser run CI does on every push
 (RUN_E2E=1 pytest tests/e2e -m smoke). Each one fails on any page error or
 console.error, so a broken Home script (like F-24) stops it.
 
-  a) log in, Home loads, Safe to Spend panel and its lowest-point line,
+  a) log in, Home loads, Safe to Spend panel and its explanatory line,
      Can I Afford This with one item, Future Balances shows figures
   b) Home date range change then Reset, and both breakdown popups
   c) quick tour: Manage Goals tab with the Add Goal popup, Settings,
@@ -52,8 +52,7 @@ def test_journey_a_login_home_afford_future_balances(live_server, browser, scree
             landed = page.url
             status = _goto(page, base + "/")
             panel = _panel(page)
-            page.click("[onclick=\"toggleTile('safe')\"]")
-            lowest_visible = page.is_visible("#safe-lowest-row")
+            note_visible = page.is_visible("#safe-spending-note")   # owner decision 10 Dec 2026
 
             page.click("text=Can I afford this?")
             page.fill("#affordItemName", "Shoes")
@@ -80,7 +79,7 @@ def test_journey_a_login_home_afford_future_balances(live_server, browser, scree
     assert status == 200
     assert not errors.items, errors.items
     assert panel == CYCLE_PANEL
-    assert lowest_visible
+    assert note_visible
     assert "Shoes" in basket and "£40.00" in basket
     assert "Failed to load" not in afford and "Total £40.00 (1 item)" in afford, afford
     assert "Failed to load" not in future
