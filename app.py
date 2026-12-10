@@ -3864,6 +3864,41 @@ def _simulate_balances(user_id, days):
         for d in income_engine.get_payment_dates(row, today + timedelta(days=1), target):
             snap_income_by_date.setdefault(d, []).append(row)
 
+    # Monthly/yearly bill and savings-rule dates, worked out the same way as
+    # calculate_financial_overview(): for each month from today's month to
+    # the target, clamp the day to the month's length (a bill on the 31st is
+    # due on the 30th in November) and, for bills, move a weekend date to the
+    # Monday (which can fall in the next month). Kept if in (today, target].
+    import calendar as _sim_cal
+    _sim_months = []
+    _y, _m = today.year, today.month
+    while date(_y, _m, 1) <= target:
+        _sim_months.append((_y, _m))
+        _y, _m = (_y, _m + 1) if _m < 12 else (_y + 1, 1)
+
+    def _monthly_dates(day, only_month=None, shift=True):
+        out = set()
+        if day is None:
+            return out
+        for (yy, mm) in _sim_months:
+            if only_month is not None and mm != only_month:
+                continue
+            d = date(yy, mm, min(int(day), _sim_cal.monthrange(yy, mm)[1]))
+            if shift:
+                d = shift_weekend_to_monday(d)
+            if today < d <= target:
+                out.add(d)
+        return out
+
+    bill_dates = {}
+    for expense in scheduled:
+        freq = expense.get("frequency", "monthly")
+        if freq == "monthly":
+            bill_dates[id(expense)] = _monthly_dates(expense.get("day"))
+        elif freq == "yearly" and expense.get("month"):
+            bill_dates[id(expense)] = _monthly_dates(expense.get("day"), only_month=int(expense.get("month")))
+    rule_dates = {id(r): _monthly_dates(r.get("day"), shift=False) for r in snap_savings_rules}
+
     sim_day = today + timedelta(days=1)
     while sim_day <= target:
         day_str = f"{sim_day.day} {sim_day.strftime('%b')}"
@@ -3889,29 +3924,14 @@ def _simulate_balances(user_id, days):
         for expense in scheduled:
             if not _bill_has_valid_schedule(expense):
                 continue
-            exp_day = expense.get("day")
             freq = expense.get("frequency", "monthly")
             acc = expense.get("account", "")
             if acc not in simulated:
                 continue
             amt = float(expense["amount"])
             applies = False
-            if freq == "monthly":
-                try:
-                    nominal = date(sim_day.year, sim_day.month, exp_day)
-                except ValueError:
-                    nominal = None
-                if nominal is not None and shift_weekend_to_monday(nominal) == sim_day:
-                    applies = True
-            elif freq == "yearly":
-                exp_month = expense.get("month")
-                if exp_month == sim_day.month:
-                    try:
-                        nominal = date(sim_day.year, sim_day.month, exp_day)
-                    except ValueError:
-                        nominal = None
-                    if nominal is not None and shift_weekend_to_monday(nominal) == sim_day:
-                        applies = True
+            if freq in ("monthly", "yearly"):
+                applies = sim_day in bill_dates.get(id(expense), ())
             elif freq == "weekly":
                 if sim_day.weekday() == int(expense["weekly_day"]):
                     applies = True
@@ -3940,11 +3960,7 @@ def _simulate_balances(user_id, days):
             if rule.get("day") is None or rule.get("is_paused"):
                 continue
             freq = rule.get("frequency", "monthly")
-            if freq == "monthly" and rule["day"] == sim_day.day:
-                # Skip next-month occurrences that are less than 5 days away — avoids
-                # showing a "recurring" rule prematurely when the month boundary is near.
-                if sim_day.month != today.month and sim_day < today + timedelta(days=5):
-                    continue
+            if freq == "monthly" and sim_day in rule_dates.get(id(rule), ()):
                 from_acc = rule.get("from_account", "")
                 to_acc = rule.get("to_account", "")
                 amt = float(rule["amount"])

@@ -307,14 +307,13 @@ def test_s3_income_into_savings_not_spendable(app, db_conn, make_user):
     approx(ov["future_income"], 0.0)
 
 
-@pytest.mark.xfail(strict=True, reason="gap (a): the projection skips a monthly bill set for the 31st in a "
-                                       "30-day month, while Safe to Spend moves it to the 30th")
 @pytest.mark.parametrize("savings_income", [False, True])
 def test_s3_headline_counts_the_day31_bill(app, db_conn, make_user, savings_income):
     """Owner decision 10 Dec 2026: the headline is the lowest point. S3, Current
     1000, today Wed 11 Nov: Cleaner 13 Nov -15 -> 985 ; 20 Nov -15 -> 970 ;
     TV licence 23 Nov -120 -> 850 ; 27 Nov -15 -> 835 ; Day31 on Mon 30 Nov
-    -9.99 -> 825.01 (lowest, after Day31). Interest into Savings changes nothing."""
+    -9.99 -> 825.01 (lowest, after Day31). Interest into Savings changes nothing.
+    (Was xfail until the projection moved a day-31 bill to the 30th, gap (a).)"""
     uid, c = make_user()
     _seed_s3(db_conn, uid, savings_income=savings_income)
     assert home_figures(app, c)["safe"] == "825.01"
