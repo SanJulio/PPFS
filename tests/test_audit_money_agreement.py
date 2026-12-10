@@ -68,7 +68,11 @@ def test_home_end_of_cycle_equals_snapshot_spending_total(app, db_conn, make_use
     a = snapshot(app, c, days=19)["accounts"]
     spending_at_end = round(_bal(a, "Current") + _bal(a, "Cash"), 2)
     f = home_figures(app, c)
-    assert f"{spending_at_end:,.2f}" == f["eoc"] == f["safe"] == "2,286.12"
+    assert f"{spending_at_end:,.2f}" == f["eoc"] == "2,286.12"
+    # Owner decision 10 Dec 2026: the headline is the projection's lowest
+    # point, Current 334.55 on 20 Nov + Cash 40.05 (unchanged) = 374.60
+    low = round(a["Current"]["min_balance"] + a["Cash"]["min_balance"], 2)
+    assert f"{low:,.2f}" == f["safe"] == "374.60"
 
 
 def test_forecast_page_agrees_with_snapshot_and_ledger(app, db_conn, make_user):
@@ -123,12 +127,15 @@ def test_s4_snapshot_at_safe_boundary_supports_oracle(app, db_conn, make_user):
 
 
 def test_s4_home_safe_agrees_with_snapshot_at_period_end(app, db_conn, make_user):
-    """Owner decision 4-5 Dec 2026: Safe to Spend follows the selected period,
-    so Home agrees with the projection at the period end (Sat 5 Dec), not at
-    the next payday (this test used to compare against Thu 12 Nov)."""
+    """Owner decision 4-5 Dec 2026: the figures follow the selected period, so
+    End of cycle agrees with the projection at the period end (Sat 5 Dec).
+    Owner decision 10 Dec 2026: the Safe to Spend headline is the projection's
+    lowest point over the same period (Thu 12 Nov, 250.00)."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
     # 11 Nov + 24 days = 5 Dec: 300 - 50 - 200 + 4 x 500 = 2,050.00
     a = snapshot(app, c, days=24)["accounts"]
     assert abs(_bal(a, "Current") - 2050.00) < EPS
-    assert home_figures(app, c)["safe"] == "2,050.00"
+    assert (a["Current"]["min_balance"], a["Current"]["min_balance_date"]) == (250.00, "12/11/2026")
+    f = home_figures(app, c)
+    assert (f["eoc"], f["safe"]) == ("2,050.00", "250.00")

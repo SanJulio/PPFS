@@ -92,6 +92,10 @@ def rule(db, uid, name, amt, day, frm, to, paused=0):
 
 
 def _val_by_id(html, el_id):
+    # "Short by £X on <date>" (owner decision 10 Dec 2026) reads as -X
+    m = re.search(rf'id="{el_id}"[^>]*>\s*Short by £([\d,]+\.\d\d)', html)
+    if m:
+        return "-" + m.group(1)
     m = re.search(rf'id="{el_id}"[^>]*>\s*([−+-]?)£([\d,]+\.\d\d)', html)
     assert m, f"#{el_id} not found"
     return ("-" if m.group(1) in ("−", "-") else "") + m.group(2)
@@ -168,12 +172,15 @@ def test_s1_home_figures_match_hand_worked_oracle(app, db_conn, make_user):
     # Spending balance  = 1234.56 + 40.05                     = 1274.61
     # Bills (spending)  = 850 + 12.99 + 29.99 + 0.01 + 45.50 + 50 = 988.49
     # Income due        = 2000.00
-    # Safe to Spend     = 1274.61 + 2000.00 - 988.49          = 2286.12
-    # End of cycle      = same formula                        = 2286.12
+    # End of cycle      = 1274.61 + 2000.00 - 988.49          = 2286.12
+    # Safe to Spend (owner decision 10 Dec 2026) = the lowest point, day by day:
+    #   today 1274.61 ; 12 Nov Water -0.01 -> 1274.60 ; 16 Nov Rent -850 -> 424.60 ;
+    #   20 Nov Auto-save -50 -> 374.60 (lowest) ; 25 Nov +2000 -45.50 -> 2329.10 ;
+    #   30 Nov -12.99 -29.99 -> 2286.12                         = 374.60
     # Savings           = 2500.00 + 1000.10                   = 3500.10
     # Net worth         = 1274.61 + 3500.10                   = 4774.71
     f = home_figures(app, c)
-    assert f == {"safe": "2,286.12", "bills_left": "988.49", "bills_in_safe": "-988.49", "income_due": "2,000.00",
+    assert f == {"safe": "374.60", "bills_left": "988.49", "bills_in_safe": "-988.49", "income_due": "2,000.00",
                  "eoc": "2,286.12", "available": "1,274.61", "savings": "3,500.10", "net_worth": "4,774.71"}
 
 
@@ -186,10 +193,13 @@ def test_s1_raw_overview_has_no_penny_drift(app, db_conn, make_user):
     approx(ov["future_bills_spending"], 988.49)
     approx(ov["future_bills"], 988.49 + 100.00 + 200.00)       # all-inclusive list total = 1288.49
     approx(ov["future_income"], 2000.00)
-    approx(ov["safe_spending"], 2286.12)
+    # Owner decision 10 Dec 2026: the headline is the lowest point (374.60 on
+    # 20 Nov, see the oracle above); the old end-of-period figure keeps its own name
+    approx(ov["safe_spending"], 374.60)
+    approx(ov["end_of_period_spending"], 2286.12)
     approx(ov["savings_balance"], 3500.10)
     approx(ov["net_worth"], 4774.71)
-    assert ov["shortfall"] == 0
+    assert ov["shortfall"] == 0 and ov["end_of_period_shortfall"] == 0
 
 
 def test_s1_bill_due_dates_are_weekend_shifted(app, db_conn, make_user):
@@ -203,12 +213,15 @@ def test_s1_bill_due_dates_are_weekend_shifted(app, db_conn, make_user):
 
 def test_s1_paid_bill_drops_out(app, db_conn, make_user):
     """Rent marked paid for its 16 Nov occurrence (last_applied) must leave
-    Bills Left and raise Safe to Spend by exactly 850.00."""
+    Bills Left, End of cycle and the Safe to Spend projection."""
     uid, c = make_user()
     _seed_s1(db_conn, uid)
     db_conn.execute("UPDATE scheduled_expenses SET last_applied='2026-11-16' WHERE user_id=? AND name='Rent'", (uid,))
     f = home_figures(app, c)
-    assert (f["bills_left"], f["safe"]) == ("138.49", "3,136.12")   # 988.49-850 ; 2286.12+850
+    # Bills Left 988.49 - 850 = 138.49 ; End of cycle 2286.12 + 850 = 3136.12.
+    # Safe to Spend (owner decision 10 Dec 2026), lowest point without Rent:
+    #   1274.61 ; 12 Nov -0.01 -> 1274.60 ; 20 Nov -50 -> 1224.60 (lowest) ; then higher
+    assert (f["bills_left"], f["eoc"], f["safe"]) == ("138.49", "3,136.12", "1,224.60")
 
 
 # ── S2: locked accounts excluded everywhere ──────────────────────────────────
@@ -265,9 +278,10 @@ def _seed_s3(db, uid, savings_income=False):
 def test_s3_weekly_annual_monthend(app, db_conn, make_user):
     uid, c = make_user()
     _seed_s3(db_conn, uid)
-    # Bills = 3 x 15.00 + 120.00 + 9.99 = 174.99 ; Safe = 1000 - 174.99 = 825.01
+    # Bills = 3 x 15.00 + 120.00 + 9.99 = 174.99 ; End of cycle = 1000 - 174.99 = 825.01
+    # (the Safe to Spend headline is checked in test_s3_headline_counts_the_day31_bill)
     f = home_figures(app, c)
-    assert (f["bills_left"], f["safe"], f["eoc"]) == ("174.99", "825.01", "825.01")
+    assert (f["bills_left"], f["eoc"]) == ("174.99", "825.01")
     ov, _ = overview(app, uid)
     cleaner = sorted(b["due_date"] for b in ov["future_bills_list"] if b["name"] == "Cleaner")
     assert cleaner == ["2026-11-13", "2026-11-20", "2026-11-27"]
@@ -280,15 +294,30 @@ def test_s3_income_into_savings_not_spendable(app, db_conn, make_user):
     uid, c = make_user()
     _seed_s3(db_conn, uid, savings_income=True)
     # Same as test_s3_weekly_annual_monthend; the 300 interest lands in Savings
-    #   Safe = 1000 - 174.99 = 825.01 ; Bills Left 174.99 ; Income due 0.00 ; EoC 825.01
+    #   Bills Left 174.99 ; Income due 0.00 ; EoC 825.01
+    # (the Safe to Spend headline is checked in test_s3_headline_counts_the_day31_bill)
     f = home_figures(app, c)
-    assert (f["safe"], f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) ==            ("825.01", "174.99", "-174.99", "0.00", "825.01"), f
+    assert (f["bills_left"], f["bills_in_safe"], f["income_due"], f["eoc"]) == \
+           ("174.99", "-174.99", "0.00", "825.01"), f
     assert (f["available"], f["savings"], f["net_worth"]) == ("1,000.00", "0.00", "1,000.00")
     ov, _ = overview(app, uid)
     # Still listed (so the income popup can show it under savings), tagged, not summed
     interest = [i for i in ov["future_income_list"] if i["name"] == "Interest"]
     assert [(i["date"], i["amount"], i["account_type"]) for i in interest] == [("2026-11-20", 300.0, "savings")]
     approx(ov["future_income"], 0.0)
+
+
+@pytest.mark.xfail(strict=True, reason="gap (a): the projection skips a monthly bill set for the 31st in a "
+                                       "30-day month, while Safe to Spend moves it to the 30th")
+@pytest.mark.parametrize("savings_income", [False, True])
+def test_s3_headline_counts_the_day31_bill(app, db_conn, make_user, savings_income):
+    """Owner decision 10 Dec 2026: the headline is the lowest point. S3, Current
+    1000, today Wed 11 Nov: Cleaner 13 Nov -15 -> 985 ; 20 Nov -15 -> 970 ;
+    TV licence 23 Nov -120 -> 850 ; 27 Nov -15 -> 835 ; Day31 on Mon 30 Nov
+    -9.99 -> 825.01 (lowest, after Day31). Interest into Savings changes nothing."""
+    uid, c = make_user()
+    _seed_s3(db_conn, uid, savings_income=savings_income)
+    assert home_figures(app, c)["safe"] == "825.01"
 
 
 def test_income_into_current_and_cash_still_counts(app, db_conn, make_user):
@@ -298,19 +327,25 @@ def test_income_into_current_and_cash_still_counts(app, db_conn, make_user):
     acc(db_conn, uid, "Cash", 10.00, "cash")
     income(db_conn, uid, "Pay", 1000.00, "Current", day=20)
     income(db_conn, uid, "Tips", 25.50, "Cash", day=27)
-    # Safe = 110 + 1000 + 25.50 = 1,135.50
+    # End of cycle = 110 + 1000 + 25.50 = 1,135.50
+    # Safe to Spend (owner decision 10 Dec 2026): nothing goes out, so the
+    # lowest point is today's 100 + 10 = 110.00
     f = home_figures(app, c)
-    assert (f["income_due"], f["safe"], f["eoc"]) == ("1,025.50", "1,135.50", "1,135.50"), f
+    assert (f["income_due"], f["safe"], f["eoc"]) == ("1,025.50", "110.00", "1,135.50"), f
 
 
 def test_income_on_an_unknown_account_is_unchanged_pending_decision(app, db_conn, make_user):
     """Out of scope for F-16/F-17 (decided separately): income whose account
-    matches none of the user's accounts still counts, as before."""
+    matches none of the user's accounts still counts in Income due and End of
+    cycle, as before."""
     uid, c = make_user()
     acc(db_conn, uid, "Current", 100.00)
     income(db_conn, uid, "Orphan", 200.00, "", day=20)
     f = home_figures(app, c)
-    assert (f["income_due"], f["safe"]) == ("200.00", "300.00"), f
+    # Income due 200.00 ; End of cycle 100 + 200 = 300.00.
+    # Safe to Spend (owner decision 10 Dec 2026): nothing goes out, so the
+    # lowest point is today's 100.00 (income can only raise later days)
+    assert (f["income_due"], f["eoc"], f["safe"]) == ("200.00", "300.00", "100.00"), f
 
 
 def test_income_popup_groups_savings_income_separately(app, db_conn, make_user):
@@ -345,21 +380,22 @@ def test_s4_cycle_dates(app, db_conn, make_user):
 def test_s4_weekly_earner_safe_to_spend_follows_selected_period(app, db_conn, make_user):
     """Owner decision 4-5 Dec 2026: Safe to Spend follows the selected period.
     For a weekly earner (automatic mode) the default period is the cycle,
-    6 Nov - Sat 5 Dec, so all four future paydays count. The dip before the
-    next payday is shown by the Lowest point line instead (this test used
-    to require Safe to Spend itself to stop at that payday, 250.00)."""
+    6 Nov - Sat 5 Dec, so all four future paydays count. Owner decision 10
+    Dec 2026: the headline is the lowest point in that period (this test
+    used to require the end-of-period figure, 2,050.00)."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_s4(db_conn, uid)
     # 300.00 + paydays 13/20/27 Nov, 4 Dec (4 x 500 = 2,000.00) - bills 50 + 200
-    #   Safe = 2,050.00 ; Bills Left 250.00 ; Income due 2,000.00 ; EoC 2,050.00
+    #   Bills Left 250.00 ; Income due 2,000.00 ; EoC 2,050.00
     # Lowest point: 12 Nov 300 - 50 = 250.00 (after "Before payday"), then
     # 750 (13 Nov), 1,050 (20 Nov), 1,550 (27 Nov), 2,050 (4 Dec)
+    #   Safe = 250.00
     f = home_figures(app, c)
     assert (f["safe"], f["bills_left"], f["income_due"], f["eoc"]) == \
-           ("2,050.00", "250.00", "2,000.00", "2,050.00"), f
+           ("250.00", "250.00", "2,000.00", "2,050.00"), f
     with frozen_today(TODAY), app.app_context():
         html = c.get("/").get_data(as_text=True)
-    assert "Lowest point: £250.00 on 12 Nov (after Before payday)" in html
+    assert re.search(r'id="safe-spending-note"[^>]*>Lowest point on 12 Nov \(after Before payday\)<', html)
 
 
 # ── S5: penny rounding and the sub-£1 banner ─────────────────────────────────
@@ -408,20 +444,25 @@ def test_s5_end_of_cycle_negative_is_still_red(app, db_conn, make_user):
 
 @pytest.mark.parametrize("balance", [0.30, 1.20])   # break-even ; 0.90 spare
 def test_s5_no_shortfall_banner_without_a_shortfall(app, db_conn, make_user, balance):
-    """F-19 regression: the red 'exceed ... by £0.00' banner used to show whenever
-    Safe to Spend < £1. With no shortfall it's now the amber 'tight' banner."""
+    """F-19 regression: the red banner used to show whenever Safe to Spend <
+    £1. With no shortfall it's the amber 'tight' banner. Wording from the
+    owner decision of 10 Dec 2026 (the headline is the lowest point):
+    balance 0.30 -> 12, 13, 16 Nov bills of 0.10 -> lowest 0.00 on 16 Nov;
+    balance 1.20 -> lowest 0.90 on 16 Nov."""
     uid, c = make_user()
     _seed_s5(db_conn, uid, balance)
     text = _banner_text(app, c)
-    assert "exceed your available balance" not in text, text[:160]
-    assert "Looking tight this month" in text, text[:160]
+    lowest = {0.30: "0.00", 1.20: "0.90"}[balance]
+    assert "below zero" not in text, text[:160]
+    assert f"Looking tight. You can spend £{lowest} until 30 Nov and still cover every bill." in text, text[:160]
 
 
 def test_s5_real_shortfall_still_shows_red_banner(app, db_conn, make_user):
     uid, c = make_user()
     _seed_s5(db_conn, uid, 0.10)          # bills 0.30, balance 0.10 -> short by 0.20
+    # Owner decision 10 Dec 2026: 0.10 -> 12 Nov 0.00 -> 13 Nov -0.10 -> 16 Nov -0.20
     text = _banner_text(app, c)
-    assert "exceed your available balance by £0.20" in text, text[:160]
+    assert "Watch your spending. Your bills take you £0.20 below zero on 16 Nov." in text, text[:160]
 
 
 def test_s5_js_banner_and_eoc_use_rounded_checks(app, db_conn, make_user):
@@ -493,9 +534,11 @@ def test_api_overview_future_start_counts_from_today(app, db_conn, make_user):
     _seed_s1(db_conn, uid)
     with frozen_today(TODAY), app.app_context():
         d = c.get("/api/overview?start=2026-11-20&end=2026-11-30").get_json()
-    # Same end as S1's cycle, so the S1 oracle figures: Safe 2,286.12,
+    # Same end as S1's cycle, so the S1 oracle figures: Safe 374.60 (lowest
+    # point, owner decision 10 Dec 2026), End of period 2,286.12,
     # Bills Left (spending) 988.49, Income 2,000.00
-    approx(d["safe_spending"], 2286.12)
+    approx(d["safe_spending"], 374.60)
+    approx(d["end_of_period_spending"], 2286.12)
     approx(d["future_bills_spending"], 988.49)
     approx(d["future_income"], 2000.00)
     spend_items = [b for b in d["future_bills_list"] if b["account_type"] in ("current", "cash")]

@@ -1075,9 +1075,9 @@ input, select { border-radius: 12px !important; padding: 12px !important; font-s
             {% set cp = g.commitment_preview %}
             <div class="small rounded-3 p-2 mt-2" id="commitPreview{{ g.id }}" style="background:{{ '#fee2e2' if cp.would_go_negative else '#eef2ff' }};">
               {% if cp.would_go_negative %}
-                <div style="color:#dc3545;font-weight:600;">⚠ This would push Safe to Spend negative</div>
+                <div style="color:#dc3545;font-weight:600;">⚠ This would push your end-of-cycle balance below zero</div>
               {% endif %}
-              Safe to Spend after:
+              End of cycle after:
               <strong style="color:{{ '#dc3545' if cp.would_go_negative else '#166534' }};">£{{ cp.resulting_safe_to_spend | moneyfmt }}</strong>
               {% if cp.projection.state == 'projected' %}
                 · With this commitment: <strong>{{ cp.projection.projected_date | dateformat }}</strong>
@@ -1765,9 +1765,9 @@ function _updateGoalCommitPreview(goalId, amount) {
     var color = data.would_go_negative ? '#dc3545' : '#166534';
     var html = '';
     if (data.would_go_negative) {
-      html += '<div style="color:#dc3545;font-weight:600;">⚠ This would push Safe to Spend negative</div>';
+      html += '<div style="color:#dc3545;font-weight:600;">⚠ This would push your end-of-cycle balance below zero</div>';
     }
-    html += 'Safe to Spend after: <strong style="color:' + color + ';">£' + _fmtGBP(data.resulting_safe_to_spend) + '</strong>';
+    html += 'End of cycle after: <strong style="color:' + color + ';">£' + _fmtGBP(data.resulting_safe_to_spend) + '</strong>';
     var p = data.projection;
     if (p.state === 'projected') {
       html += ' · With this commitment: <strong>' + _fmtUKDate(p.projected_date) + '</strong>';

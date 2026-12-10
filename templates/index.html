@@ -466,7 +466,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
   </div>
   {% endif %}
 
-  <div id="spendBanner">{% if balances and monthly.income_received > 0 %}{% set _bns = namespace(name='', bal=0) %}{% for _a in overview.spending_accounts + (overview.savings_accounts | selectattr('savings_type', 'ne', 'fixed') | list) %}{% if _a.balance > _bns.bal %}{% set _bns.name = _a.name %}{% set _bns.bal = _a.balance %}{% endif %}{% endfor %}{% if overview.safe_spending > monthly.income_received * 0.15 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#d1fae5;font-size:14px;font-weight:600;color:#065f46;padding-left:14px!important;padding-right:14px!important;">✅ You are on track this month. Safe to spend is £{{ overview.safe_spending|moneyfmt }}.</div>{% elif overview.shortfall <= 0 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fff3cd;font-size:14px;font-weight:600;color:#856404;padding-left:14px!important;padding-right:14px!important;">⚠️ Looking tight this month. You have £{{ overview.safe_spending|moneyfmt }} safe to spend until {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }}.{% if _bns.name %} Consider moving money from {{ _bns.name }} to give yourself more breathing room.{% endif %}</div>{% else %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fde8e8;font-size:14px;font-weight:600;color:#991b1b;padding-left:14px!important;padding-right:14px!important;">❌ Watch your spending this month. Your upcoming bills exceed your available balance by £{{ overview.shortfall|moneyfmt }}.{% if _bns.name %} Moving £{{ overview.shortfall|moneyfmt }} from {{ _bns.name }} would cover the shortfall.{% endif %}</div>{% endif %}{% endif %}</div>
+  <div id="spendBanner">{% if balances and monthly.income_received > 0 %}{% set _bns = namespace(name='', bal=0) %}{% for _a in overview.spending_accounts + (overview.savings_accounts | selectattr('savings_type', 'ne', 'fixed') | list) %}{% if _a.balance > _bns.bal %}{% set _bns.name = _a.name %}{% set _bns.bal = _a.balance %}{% endif %}{% endfor %}{% set _bsts = overview.safe_to_spend %}{% if overview.safe_spending > monthly.income_received * 0.15 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#d1fae5;font-size:14px;font-weight:600;color:#065f46;padding-left:14px!important;padding-right:14px!important;">✅ You are on track. You can spend £{{ overview.safe_spending|moneyfmt }} until {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }} and still cover every bill.</div>{% elif overview.safe_spending >= 0 %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fff3cd;font-size:14px;font-weight:600;color:#856404;padding-left:14px!important;padding-right:14px!important;">⚠️ Looking tight. You can spend £{{ overview.safe_spending|moneyfmt }} until {{ cycle_end_date.day }} {{ cycle_end_date.strftime('%b') }} and still cover every bill.{% if _bns.name %} Consider moving money from {{ _bns.name }} to give yourself more breathing room.{% endif %}</div>{% else %}<div class="mb-3 px-1 py-2 rounded-4 d-flex align-items-center gap-2" style="background:#fde8e8;font-size:14px;font-weight:600;color:#991b1b;padding-left:14px!important;padding-right:14px!important;">❌ Watch your spending. Your bills take you £{{ overview.shortfall|moneyfmt }} below zero {% if _bsts and not _bsts.is_today %}on {{ _bsts.label }}{% else %}today{% endif %}.{% if _bns.name %} Moving £{{ overview.shortfall|moneyfmt }} from {{ _bns.name }} would cover the shortfall.{% endif %}</div>{% endif %}{% endif %}</div>
 
   {% if not user_verified %}
   <div class="alert rounded-4 mb-3" style="background:#fff3cd; border:none;">
@@ -586,7 +586,11 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
           <div class="text-muted small">Safe to spend</div>
           <span id="arrow-safe" class="fw-bold" style="font-size:14px;color:#bbb">▾</span>
         </div>
-        <div id="safe-spending-val" class="fs-4 fw-bold amount-private {% if overview.safe_spending > 0 %}text-success{% else %}text-muted{% endif %}">£{{ overview.safe_spending|moneyfmt }}</div>
+        {# Owner decision 10 Dec 2026: the lowest projected balance in the selected
+           period (today included); below zero it reads "Short by £X on <date>". #}
+        {% set _sts = overview.safe_to_spend %}
+        <div id="safe-spending-val" class="fw-bold amount-private {% if overview.safe_spending < 0 %}fs-6 text-danger{% elif overview.safe_spending > 0 %}fs-4 text-success{% else %}fs-4 text-muted{% endif %}">{% if _sts %}{{ _sts.headline }}{% else %}£{{ overview.safe_spending|moneyfmt }}{% endif %}</div>
+        <div id="safe-spending-note" class="amount-private" style="font-size:11px;color:#6b7280;margin-top:2px;{% if not _sts %}display:none;{% endif %}">{{ _sts.text if _sts else '' }}</div>
       </div>
       <div id="tile-safe" class="d-none mt-2 px-1">
         <div>
@@ -614,12 +618,6 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
             <span style="font-size:13px;font-weight:700;color:#111827;">End of cycle</span>
             <span id="safe-eoc-val" class="amount-private {% if eoc > 0 %}text-success{% elif eoc < 0 %}text-danger{% endif %}" style="font-size:15px;font-weight:700;">£{{ eoc|moneyfmt }}</span>
           </div>
-          {# Lowest projected balance from today to the period end (same projection as
-             Future Balances). Informational: it never changes Safe to Spend. #}
-          <a id="safe-lowest-row" href="#snapshot" onclick="return goToFutureBalances();" class="text-decoration-none" style="display:{% if lowest_point %}flex{% else %}none{% endif %};justify-content:space-between;align-items:center;padding:8px 0;border-top:1px dashed #e5e7eb;">
-            <span id="safe-lowest-text" class="amount-private" style="font-size:13px;{% if lowest_point and lowest_point.short %}color:#dc3545;font-weight:600;{% else %}color:#374151;{% endif %}">{{ lowest_point.text if lowest_point else '' }}</span>
-            <span style="font-size:13px;color:#d1d5db;">›</span>
-          </a>
           {# Savings transfers due just after the period end: a heads-up only, never counted #}
           {% set _apt = overview.after_period_transfers or [] %}
           <div id="safe-after-period" style="{% if not _apt %}display:none;{% endif %}padding:4px 0 2px;">
@@ -642,9 +640,48 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
         {% set spending_bills = overview.future_bills_list | selectattr('account_type', 'in', ['current', 'cash']) | list %}
         {% set savings_bills = overview.future_bills_list | rejectattr('account_type', 'in', ['current', 'cash']) | list %}
         {% set _weekday_names = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}
-        {% if spending_bills %}
-        <div class="small fw-semibold text-muted mt-1 mb-1">Reducing Safe to Spend</div>
-        {% for b in spending_bills %}
+        {% set _tsts = overview.safe_to_spend %}
+        {# Owner decision 10 Dec 2026: "Reducing Safe to Spend" = what moves the
+           balance from today to the lowest point (bills out, income in); the rest
+           of the period's spending bills are "Later in this period". #}
+        {% if _tsts %}
+        {% set _reducing = (_tsts.income + _tsts.bills) | sort(attribute='date') %}
+        {% set later_bills = spending_bills | selectattr('due_date', 'gt', _tsts.date) | list %}
+        {% else %}
+        {% set _reducing = [] %}
+        {% set later_bills = spending_bills %}
+        {% endif %}
+        {% if _reducing %}
+        <div class="small fw-semibold text-muted mt-1 mb-1">Reducing Safe to Spend (to {{ _tsts.label }})</div>
+        {% for r in _reducing %}
+        {% if r.kind == 'out' and r.type == 'bill' %}
+        <div class="d-flex justify-content-between small py-1 border-bottom bill-pay-row reducing-row"
+             style="cursor:pointer;"
+             data-bill-id="{{ r.id }}"
+             data-name="{{ r.name|e }}"
+             data-amount="{{ r.amount }}"
+             data-account="{{ r.account|e }}"
+             data-day="{{ r.date[8:]|int }}"
+             data-due-date="{{ r.date }}">
+          <span>{{ r.name }} <span class="text-muted">({{ r.account }} · {{ r.label }})</span></span>
+          <span class="fw-semibold text-danger amount-private">−£{{ r.amount|moneyfmt }}</span>
+        </div>
+        {% elif r.kind == 'out' and r.type == 'event' %}
+        <a href="/forecast?date={{ r.date }}" class="d-flex justify-content-between small py-1 border-bottom text-decoration-none reducing-row" style="color:inherit;" title="See this event's impact on your forecast">
+          <span>📅 {{ r.name }} <span class="text-muted">({{ r.account }} · {{ r.label }})</span></span>
+          <span class="fw-semibold text-danger amount-private">−£{{ r.amount|moneyfmt }}</span>
+        </a>
+        {% else %}
+        <div class="d-flex justify-content-between small py-1 border-bottom reducing-row">
+          <span>{{ r.name }} <span class="text-muted">({{ r.account }} · {{ r.label }})</span></span>
+          <span class="fw-semibold amount-private {{ 'text-danger' if r.kind == 'out' else 'text-success' }}">{{ '−' if r.kind == 'out' else '+' }}£{{ r.amount|moneyfmt }}</span>
+        </div>
+        {% endif %}
+        {% endfor %}
+        {% endif %}
+        {% if later_bills %}
+        <div class="small fw-semibold text-muted mt-2 mb-1">{% if _tsts %}Later in this period{% else %}Reducing Safe to Spend{% endif %}</div>
+        {% for b in later_bills %}
         {% if b.type == 'event' %}
         <a href="/forecast?date={{ b.due_date }}" class="d-flex justify-content-between small py-1 border-bottom text-decoration-none" style="color:inherit;" title="See this event's impact on your forecast">
           <span>📅 {{ b.name }} <span class="text-muted">({{ b.account }} · {{ b.due_date }})</span></span>
@@ -1410,7 +1447,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
     </a>
   </div>
 </nav>
-<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"untilPhrase":{{ ('until ' ~ cycle_end_date.day ~ ' ' ~ cycle_end_date.strftime('%b')) | tojson }}}</script>
+<script type="application/json" id="ov-init-data">{"spendingBalance":{{ overview.spending_balance }},"futureIncome":{{ overview.future_income }},"futureBillsList":{{ overview.future_bills_list | tojson }},"futureIncomeList":{{ overview.future_income_list | tojson }},"sts":{{ overview.safe_to_spend | tojson }},"untilPhrase":{{ ('until ' ~ cycle_end_date.day ~ ' ' ~ cycle_end_date.strftime('%b')) | tojson }}}</script>
 <script>
 // Toggle button to show/hide financial figures
 const privateCards = [document.getElementById('overviewCard')];
@@ -2004,6 +2041,7 @@ var _ovSpendingBalance = _ovInitData.spendingBalance;
 var _ovFutureIncome = _ovInitData.futureIncome;
 var _curFutureBillsList = _ovInitData.futureBillsList;
 var _curFutureIncomeList = _ovInitData.futureIncomeList;
+var _curSts = _ovInitData.sts;
 
 function openDateRangePicker() {
   document.getElementById('drpStart').value = _drpCustomActive
@@ -2107,16 +2145,8 @@ function _applyOverviewData(d, start, end) {
   if (inLbl) inLbl.textContent = 'Income due by ' + d.display_end;
   _ovInitData.untilPhrase = 'until ' + d.display_end;
 
-  // Lowest point over the selected period (never changes the headline number)
-  var lpRow = document.getElementById('safe-lowest-row');
-  var lpTxt = document.getElementById('safe-lowest-text');
-  if (lpRow && lpTxt) {
-    var lp = d.lowest_point;
-    lpRow.style.display = lp ? 'flex' : 'none';
-    lpTxt.textContent = lp ? lp.text : '';
-    lpTxt.style.color = (lp && lp.short) ? '#dc3545' : '#374151';
-    lpTxt.style.fontWeight = (lp && lp.short) ? '600' : '';
-  }
+  // Safe to Spend headline detail (lowest point) for the selected period
+  _curSts = d.lowest_point || null;
 
   // Savings transfers due just after the period end (heads-up only, not counted)
   var apEl = document.getElementById('safe-after-period');
@@ -2181,13 +2211,35 @@ function _applyOverviewData(d, start, end) {
         + '<span class="' + amtClass + '">£' + _fmtGBP(parseFloat(b.amount)) + '</span>'
         + '</div>';
     };
-    if (d.future_bills_list && d.future_bills_list.length) {
-      var _spendItems = d.future_bills_list.filter(_isSpendAcc);
-      var _saveItems = d.future_bills_list.filter(function(b) { return !_isSpendAcc(b); });
+    var _renderReducingRow = function(r) {
+      var eName = _drpEsc(r.name).replace(/"/g, '&quot;');
+      var eAcc  = _drpEsc(r.account).replace(/"/g, '&quot;');
+      var out = r.kind === 'out';
+      var amt = '<span class="fw-semibold amount-private ' + (out ? 'text-danger' : 'text-success') + '">' + (out ? '−' : '+') + '£' + _fmtGBP(r.amount) + '</span>';
+      var label = '<span>' + (out && r.type === 'event' ? '📅 ' : '') + _drpEsc(r.name) + ' <span class="text-muted">(' + eAcc + ' · ' + _drpEsc(r.label) + ')</span></span>';
+      if (out && r.type === 'bill') {
+        return '<div class="d-flex justify-content-between small py-1 border-bottom bill-pay-row reducing-row" style="cursor:pointer;"'
+          + ' data-bill-id="' + r.id + '" data-name="' + eName + '" data-amount="' + r.amount + '" data-account="' + eAcc + '"'
+          + ' data-day="' + parseInt(r.date.slice(8), 10) + '" data-due-date="' + r.date + '">' + label + amt + '</div>';
+      }
+      if (out && r.type === 'event') {
+        return '<a href="/forecast?date=' + r.date + '" class="d-flex justify-content-between small py-1 border-bottom text-decoration-none reducing-row" style="color:inherit;" title="See this event\'s impact on your forecast">' + label + amt + '</a>';
+      }
+      return '<div class="d-flex justify-content-between small py-1 border-bottom reducing-row">' + label + amt + '</div>';
+    };
+    var _reducing = _stsReducing(_curSts);
+    if ((d.future_bills_list && d.future_bills_list.length) || _reducing.length) {
+      var _spendItems = (d.future_bills_list || []).filter(_isSpendAcc);
+      var _saveItems = (d.future_bills_list || []).filter(function(b) { return !_isSpendAcc(b); });
+      var _laterItems = _curSts ? _spendItems.filter(function(b) { return b.due_date > _curSts.date; }) : _spendItems;
       var _html = '';
-      if (_spendItems.length) {
-        _html += '<div class="small fw-semibold text-muted mt-1 mb-1">Reducing Safe to Spend</div>';
-        _html += _spendItems.map(function(b) { return _renderBillRow(b, false); }).join('');
+      if (_reducing.length) {
+        _html += '<div class="small fw-semibold text-muted mt-1 mb-1">Reducing Safe to Spend (to ' + _drpEsc(_curSts.label) + ')</div>';
+        _html += _reducing.map(_renderReducingRow).join('');
+      }
+      if (_laterItems.length) {
+        _html += '<div class="small fw-semibold text-muted mt-2 mb-1">' + (_curSts ? 'Later in this period' : 'Reducing Safe to Spend') + '</div>';
+        _html += _laterItems.map(function(b) { return _renderBillRow(b, false); }).join('');
       }
       if (_saveItems.length) {
         _html += '<div class="small fw-semibold text-muted mt-2 mb-1">Covered by savings — not affecting Safe to Spend</div>';
@@ -2199,12 +2251,19 @@ function _applyOverviewData(d, start, end) {
     }
   }
 
-  // Safe to spend — now reflects income + bills in the selected period
+  // Safe to Spend headline: the lowest point in the selected period (owner
+  // decision 10 Dec 2026); "Short by £X on <date>" in red below zero
   var ssEl = document.getElementById('safe-spending-val');
   if (ssEl) {
-    ssEl.textContent = '£' + _fmtGBP(d.safe_spending);
-    ssEl.classList.remove('text-success', 'text-muted');
-    ssEl.classList.add(d.safe_spending > 0 ? 'text-success' : 'text-muted');
+    ssEl.textContent = _curSts ? _curSts.headline : '£' + _fmtGBP(d.safe_spending);
+    ssEl.classList.remove('text-success', 'text-muted', 'text-danger', 'fs-4', 'fs-6');
+    if (d.safe_spending < 0) ssEl.classList.add('text-danger', 'fs-6');
+    else ssEl.classList.add(d.safe_spending > 0 ? 'text-success' : 'text-muted', 'fs-4');
+  }
+  var ssNote = document.getElementById('safe-spending-note');
+  if (ssNote) {
+    ssNote.textContent = _curSts ? _curSts.text : '';
+    ssNote.style.display = _curSts ? '' : 'none';
   }
 
   // Progress bar
@@ -2218,7 +2277,12 @@ function _applyOverviewData(d, start, end) {
   }
 
   // Banner — update with new safe_spending for the selected period
-  _updateBanner(d.safe_spending, d.income_received, d.shortfall || 0);
+  _updateBanner(d.safe_spending, d.income_received, d.shortfall || 0, _curSts);
+}
+// The items that take the balance from today to the lowest point, by date
+function _stsReducing(sts) {
+  if (!sts) return [];
+  return (sts.income || []).concat(sts.bills || []).sort(function(a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
 }
 function _getBestAccount() {
   var el = document.getElementById('adj-balances-json');
@@ -2233,7 +2297,7 @@ function _getBestAccount() {
     return best ? best.name : '';
   } catch(e) { return ''; }
 }
-function _updateBanner(safeSpending, incomeReceived, shortfall) {
+function _updateBanner(safeSpending, incomeReceived, shortfall, sts) {
   var el = document.getElementById('spendBanner');
   if (!el) return;
   var html = '';
@@ -2243,13 +2307,13 @@ function _updateBanner(safeSpending, incomeReceived, shortfall) {
     var bestAcc = _getBestAccount();
     var sf = _fmtGBP((shortfall || 0));
     if (safeSpending > incomeReceived * 0.15) {
-      html = '<div class="' + c + '" style="background:#d1fae5;color:#065f46;' + s + '">✅ You are on track this month. Safe to spend is £' + _fmtGBP(safeSpending) + '.</div>';
+      html = '<div class="' + c + '" style="background:#d1fae5;color:#065f46;' + s + '">✅ You are on track. You can spend £' + _fmtGBP(safeSpending) + ' ' + _ovInitData.untilPhrase + ' and still cover every bill.</div>';
     } else if (!(Math.round((shortfall || 0) * 100) > 0)) {
-      var msg = '⚠️ Looking tight this month. You have £' + _fmtGBP(safeSpending) + ' safe to spend ' + _ovInitData.untilPhrase + '.';
+      var msg = '⚠️ Looking tight. You can spend £' + _fmtGBP(safeSpending) + ' ' + _ovInitData.untilPhrase + ' and still cover every bill.';
       if (bestAcc) msg += ' Consider moving money from ' + bestAcc + ' to give yourself more breathing room.';
       html = '<div class="' + c + '" style="background:#fff3cd;color:#856404;' + s + '">' + msg + '</div>';
     } else {
-      var msg2 = '❌ Watch your spending this month. Your upcoming bills exceed your available balance by £' + sf + '.';
+      var msg2 = '❌ Watch your spending. Your bills take you £' + sf + ' below zero ' + (sts && !sts.is_today ? 'on ' + _drpEsc(sts.label) : 'today') + '.';
       if (bestAcc) msg2 += ' Moving £' + sf + ' from ' + bestAcc + ' would cover the shortfall.';
       html = '<div class="' + c + '" style="background:#fde8e8;color:#991b1b;' + s + '">' + msg2 + '</div>';
     }
@@ -2501,10 +2565,11 @@ function _fmtDs(iso) {
 }
 function openBillBreakdown() {
   var items = _curFutureBillsList || [];
+  var reducing = _stsReducing(_curSts);
   document.getElementById('breakdownTitle').textContent = 'Bills remaining';
   document.getElementById('breakdownSubtitle').textContent = document.getElementById('dateRangeLabel').textContent;
   var list = document.getElementById('breakdownList');
-  if (!items.length) {
+  if (!items.length && !reducing.length) {
     list.innerHTML = '<div style="text-align:center;padding:28px 0;font-size:14px;color:#9ca3af;">No bills due in this period.</div>';
     document.getElementById('breakdownTotal').innerHTML = '';
   } else {
@@ -2525,9 +2590,36 @@ function openBillBreakdown() {
     };
     var spendItems = items.filter(_isSpendAcc);
     var saveItems = items.filter(function(b) { return !_isSpendAcc(b); });
+    var laterItems = _curSts ? spendItems.filter(function(b) { return b.due_date > _curSts.date; }) : spendItems;
+    var _hdr = function(text, top) {
+      return '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:' + top + 'px 0 2px;">' + text + '</div>';
+    };
+    var _sumRow = function(label, value, cls, bold) {
+      return '<div class="d-flex justify-content-between align-items-center ' + cls + '" style="padding:10px 0;border-bottom:1px solid #f3f4f6;">'
+        + '<span style="font-size:14px;' + (bold ? 'font-weight:700;' : '') + 'color:#111827;">' + label + '</span>'
+        + '<span class="amount-private" style="font-size:14px;font-weight:' + (bold ? '700' : '600') + ';color:' + (value < 0 ? '#ef4444' : '#111827') + ';">'
+        + (value < 0 ? '−' : '') + '£' + _fmtGBP(Math.abs(value)) + '</span></div>';
+    };
     var html = '';
-    if (spendItems.length) {
-      html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.03em;padding:10px 0 2px;">Reducing Safe to Spend</div>';
+    if (_curSts) {
+      // Owner decision 10 Dec 2026: balance + income - bills to the lowest point = Safe to Spend
+      html += _hdr('Reducing Safe to Spend (to ' + _drpEsc(_curSts.label) + ')', 10);
+      html += _sumRow('Balance today', _curSts.balance, 'sts-balance-row', false);
+      html += reducing.map(function(r) {
+        var out = r.kind === 'out';
+        var isEvent = out && r.type === 'event';
+        var body = '<div><div style="font-size:14px;font-weight:600;color:#111827;">' + (isEvent ? '📅 ' : '') + _drpEsc(r.name) + '</div>'
+          + '<div style="font-size:12px;color:#9ca3af;margin-top:2px;">' + _drpEsc(r.account) + ' · ' + _drpEsc(r.label) + '</div></div>'
+          + '<span class="amount-private" style="font-size:14px;color:' + (out ? '#ef4444' : '#10b981') + ';font-weight:600;">' + (out ? '−' : '+') + '£' + _fmtGBP(r.amount) + '</span>';
+        return '<div class="d-flex justify-content-between align-items-start sts-item-row" style="padding:12px 0;border-bottom:1px solid #f3f4f6;">' + body + '</div>';
+      }).join('');
+      html += _sumRow('Safe to Spend', _curSts.amount, 'sts-total-row', true);
+      if (laterItems.length) {
+        html += _hdr('Later in this period', 14);
+        html += laterItems.map(function(b) { return _renderRow(b, false); }).join('');
+      }
+    } else if (spendItems.length) {
+      html += _hdr('Reducing Safe to Spend', 10);
       html += spendItems.map(function(b) { return _renderRow(b, false); }).join('');
     }
     if (saveItems.length) {

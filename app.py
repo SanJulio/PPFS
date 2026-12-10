@@ -1068,11 +1068,18 @@ def get_triggered_spending_alerts(user_id, accounts):
 # - safe to spend (spending balance minus future bills)
 # - savings balance
 # - net worth (spending + savings)
-def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
+def calculate_financial_overview(accounts, period_end=None, safe_boundary=None, headline=True):
     """
     period_end    — upper bound for Bills left display (= display_end from cycle engine)
     safe_boundary — upper bound for safe_spending deduction (= next payday - 1)
     If only one is supplied the other defaults to it (backward-compatible).
+
+    safe_spending is the Safe to Spend headline: the lowest projected balance
+    from today to the period end (owner decision 10 Dec 2026), with its
+    detail in safe_to_spend. The old end-of-period figure (balance + income
+    due - bills due, floored at zero) stays as end_of_period_spending for the
+    consumers that need it (the goals' per-cycle surplus). headline=False
+    skips the projection for callers that only read the end-of-period figure.
     """
     from datetime import date
     from dateutil.relativedelta import relativedelta as _rel
@@ -1403,12 +1410,30 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
     except Exception as e:
         logger.debug(f"Could not load future income for overview: {e}")
 
-    # Safe to spend = balance + income arriving in period − bills due in period
-    safe_spending = max(0.0, spending_balance + future_income - spending_future_bills)
+    # End of period = balance + income arriving in period − bills due in period.
+    # Kept for the goals, which treat it as the surplus per cycle.
+    end_of_period_spending = max(0.0, spending_balance + future_income - spending_future_bills)
     # Rounded to pennies so float noise at break-even (e.g. 1e-17) isn't a
     # "shortfall of £0.00".
-    shortfall = round(max(0.0, spending_future_bills - spending_balance - future_income), 2)
+    end_of_period_shortfall = round(max(0.0, spending_future_bills - spending_balance - future_income), 2)
     net_worth = spending_balance + savings_balance
+
+    # Safe to Spend headline (owner decision 10 Dec 2026): the lowest point of
+    # the projected balance, today included, so it never exceeds what is
+    # available now. Below zero it is a shortfall, not a floored zero.
+    safe_to_spend = None
+    safe_spending = shortfall = None
+    if headline:
+        _hl_end = period_end if period_end is not None else date(
+            today_date.year, today_date.month, _cal2.monthrange(today_date.year, today_date.month)[1])
+        safe_to_spend = _lowest_point_or_none(current_user.id, _hl_end)
+        if safe_to_spend is not None:
+            safe_spending = safe_to_spend["amount"]
+        else:
+            # No current/cash account in the overview (or the projection
+            # failed): never show more than is available now
+            safe_spending = round(min(spending_balance, end_of_period_spending), 2)
+        shortfall = round(max(0.0, -safe_spending), 2)
 
     return {
         "spending_balance": spending_balance,
@@ -1423,6 +1448,9 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None):
         "future_income_list": sorted(future_income_list, key=lambda x: x.get("date", "")),
         "safe_spending": safe_spending,
         "shortfall": shortfall,
+        "safe_to_spend": safe_to_spend,
+        "end_of_period_spending": end_of_period_spending,
+        "end_of_period_shortfall": end_of_period_shortfall,
         "savings_balance": savings_balance,
         "net_worth": net_worth,
         "spending_accounts": sorted(spending_accounts, key=lambda x: x["name"].lower()),
@@ -2101,12 +2129,11 @@ def home():
         show_payday_countdown=show_payday_countdown,
         show_my_money_dot=get_my_money_dot(current_user.id),
         spending_alerts=spending_alerts,
-        lowest_point=_lowest_point_or_none(current_user.id, cycle_end_date),
     )
 
 
 def _lowest_point_or_none(user_id, period_end):
-    """The Safe to Spend lowest-point line; a failure never breaks the page."""
+    """The Safe to Spend headline detail; a failure never breaks the page."""
     try:
         return _lowest_spending_point(user_id, period_end)
     except Exception as e:
@@ -2395,11 +2422,17 @@ def api_overview():
         "future_bills_list": ov["future_bills_list"],
         "future_income": ov["future_income"],
         "future_income_list": ov["future_income_list"],
+        # Safe to Spend headline = the lowest projected balance from today to
+        # the period end (owner decision 10 Dec 2026); lowest_point carries
+        # its date, wording and the items it is made of. The old
+        # end-of-period figures stay under their own names.
         "safe_spending": ov["safe_spending"],
         "shortfall": ov["shortfall"],
+        "end_of_period_spending": ov["end_of_period_spending"],
+        "end_of_period_shortfall": ov["end_of_period_shortfall"],
         "display_start": f"{start.day} {start.strftime('%b')}",
         "display_end": f"{end.day} {end.strftime('%b')}",
-        "lowest_point": _lowest_point_or_none(current_user.id, end),
+        "lowest_point": ov["safe_to_spend"],
         "after_period_transfers": ov["after_period_transfers"],
     })
 
@@ -3849,7 +3882,7 @@ def _simulate_balances(user_id, days):
             if acc not in simulated:
                 continue
             amt = row["_daily_amount"]
-            income_arriving.append({"name": row["name"], "amount": amt, "date": day_str, "iso": sim_day.isoformat(), "account": acc, "item_id": row.get("id"), "item_type": "income"})
+            income_arriving.append({"name": row["name"], "amount": amt, "date": day_str, "iso": sim_day.isoformat(), "account": acc, "item_id": row.get("id"), "item_type": "income", "spread": True})
             simulated[acc] += amt
 
         # Scheduled expenses
@@ -3882,6 +3915,11 @@ def _simulate_balances(user_id, days):
             elif freq == "weekly":
                 if sim_day.weekday() == int(expense["weekly_day"]):
                     applies = True
+            # An occurrence already marked paid (last_applied on or after it)
+            # was taken off the balance then; skip it, as Safe to Spend does
+            last_applied = expense.get("last_applied")
+            if applies and last_applied and str(last_applied) >= sim_day.isoformat():
+                applies = False
             if applies:
                 bills_due.append({"name": expense["name"], "amount": amt, "date": day_str, "iso": sim_day.isoformat(), "account": acc, "item_id": expense.get("id"), "item_type": "bill"})
                 if acc in simulated:
@@ -3927,6 +3965,7 @@ def _simulate_balances(user_id, days):
                         "account": from_acc,
                         "item_id": rule.get("id"),
                         "item_type": "savings_rule",
+                        "rule_name": rule.get("name"),
                     })
                     simulated[from_acc] -= amt
                 if to_acc in simulated:
@@ -3938,6 +3977,7 @@ def _simulate_balances(user_id, days):
                         "account": to_acc,
                         "item_id": rule.get("id"),
                         "item_type": "savings_rule",
+                        "rule_name": rule.get("name"),
                     })
                     simulated[to_acc] += amt
 
@@ -3958,11 +3998,15 @@ def _simulate_balances(user_id, days):
 
 
 def _lowest_spending_point(user_id, period_end):
-    """Lowest projected end-of-day balance of the accounts that make up Safe
-    to Spend (unlocked current/cash accounts in the overview), from today to
-    period_end. Uses _simulate_balances(), the same projection as Future
-    Balances, so the two agree. Informational only: it never changes the
-    Safe to Spend number. Capped at the user's forecast horizon."""
+    """The Safe to Spend headline (owner decision 10 Dec 2026): the lowest
+    projected end-of-day balance of the accounts that make up Safe to Spend
+    (unlocked current/cash accounts in the overview), from today (included)
+    to period_end. Uses _simulate_balances(), the same projection as Future
+    Balances, so the two agree. Capped at the user's forecast horizon.
+
+    Also returns the projection's own items up to and including the lowest
+    day ("income" and "bills"), so the "Reducing Safe to Spend" list is
+    exactly: balance + income - bills = amount."""
     today = date.today()
     days = max(0, min(get_forecast_days(), (period_end - today).days))
     sim = _simulate_balances(user_id, days)
@@ -3970,25 +4014,66 @@ def _lowest_spending_point(user_id, period_end):
              if info["type"] in ("current", "cash") and info.get("include_in_overview", True)]
     if not names:
         return None
-    low = round(sum(sim["accounts"][n]["balance"] for n in names), 2)
-    low_day = today
+    balance = round(sum(sim["accounts"][n]["balance"] for n in names), 2)
+    low, low_day = balance, today
     for day, balances in sim["daily"]:
         total = round(sum(balances[n] for n in names), 2)
         if total < low:
             low, low_day = total, day
+
+    # The items that move these accounts from today to the lowest day. A
+    # spread-evenly income accrues every day, so it is shown as one line.
+    income, bills, spread = [], [], {}
+    for i in sim["income_arriving"]:
+        if i["account"] not in names or i["iso"] > low_day.isoformat():
+            continue
+        if i.get("spread"):
+            key = (i["name"], i["account"])
+            s = spread.setdefault(key, {"name": i["name"], "account": i["account"], "amount": 0.0,
+                                        "date": i["iso"], "type": "income", "id": i.get("item_id"), "spread": True})
+            s["amount"] += i["amount"]
+            s["date"] = i["iso"]
+        else:
+            income.append({"name": i.get("rule_name") or i["name"], "account": i["account"], "amount": round(i["amount"], 2),
+                           "date": i["iso"], "type": i["item_type"], "id": i.get("item_id")})
+    for s in spread.values():
+        s["amount"] = round(s["amount"], 2)
+        income.append(s)
+    for b in sim["bills_due"]:
+        if b["account"] not in names or b["iso"] > low_day.isoformat():
+            continue
+        bills.append({"name": b.get("rule_name") or b["name"], "account": b["account"], "amount": round(b["amount"], 2),
+                      "date": b["iso"], "type": b["item_type"], "id": b.get("item_id")})
+    for i in income:
+        i["kind"] = "in"
+    for b in bills:
+        b["kind"] = "out"
+    for x in income + bills:
+        d = date.fromisoformat(x["date"])
+        x["label"] = f"{d.day} {d.strftime('%b')}"
+    income.sort(key=lambda x: x["date"])
+    bills.sort(key=lambda x: x["date"])
+    # From the rounded items, so the list adds up to the penny
+    low = round(balance + sum(i["amount"] for i in income) - sum(b["amount"] for b in bills), 2) + 0.0
+
     item = None
     if low_day != today:
-        outgoing = [b for b in sim["bills_due"] if b["iso"] == low_day.isoformat() and b["account"] in names]
+        outgoing = [b for b in bills if b["date"] == low_day.isoformat()]
         if outgoing:
             item = max(outgoing, key=lambda b: b["amount"])["name"]
-    when = "today" if low_day == today else f"on {low_day.day} {low_day.strftime('%b')}"
+    label = f"{low_day.day} {low_day.strftime('%b')}"
     after = f" (after {item})" if item else ""
-    if low < 0:
-        text = f"Short by £{abs(low):,.2f} {when}{after}"
+    if low_day == today:
+        text = "Lowest point is today"
     else:
-        text = f"Lowest point: £{low:,.2f} {when}{after}"
-    return {"amount": low, "date": low_day.isoformat(), "is_today": low_day == today,
-            "item": item, "short": low < 0, "text": text}
+        text = f"Lowest point on {label}{after}"
+    if low < 0:
+        headline = f"Short by £{abs(low):,.2f} " + ("today" if low_day == today else f"on {label}")
+    else:
+        headline = f"£{low:,.2f}"
+    return {"amount": low, "date": low_day.isoformat(), "label": label, "is_today": low_day == today,
+            "item": item, "short": low < 0, "text": text, "headline": headline,
+            "balance": balance, "income": income, "bills": bills}
 
 
 @app.get("/api/snapshot")
@@ -4991,9 +5076,14 @@ def _build_goal_display(g):
 
 
 def _get_safe_to_spend(user_id):
-    """Reuses the same Safe to Spend figure shown on Home, so a goal's
-    suggested pace can be gently flagged if it looks unrealistic against
-    the user's actual finances."""
+    """The end-of-period figure (balance + income due - bills due to the
+    cycle end, floored at zero), so a goal's suggested pace can be gently
+    flagged if it looks unrealistic against the user's actual finances.
+
+    Deliberately NOT the Home headline: since the owner decision of 10 Dec
+    2026 that is the lowest point of the projected balance. The goals treat
+    this number as the surplus per cycle (slider range, fallback pace), which
+    is what the end-of-period figure measures."""
     try:
         accounts_rows = get_active_accounts(user_id)
         accounts = {}
@@ -5008,8 +5098,9 @@ def _get_safe_to_spend(user_id):
             }
         import cycle_engine as _ce
         cyc = _ce.get_cycle(user_id)
-        overview = calculate_financial_overview(accounts, period_end=cyc["display_end"], safe_boundary=cyc["safe_boundary"])
-        return float(overview.get("safe_spending", 0.0))
+        overview = calculate_financial_overview(accounts, period_end=cyc["display_end"], safe_boundary=cyc["safe_boundary"],
+                                                headline=False)
+        return float(overview.get("end_of_period_spending", 0.0))
     except Exception as e:
         logger.debug(f"_get_safe_to_spend error: {e}")
         return None
@@ -5653,7 +5744,7 @@ def api_goal_pace_preview():
     if pace.get("monthly_pace") is not None and safe_to_spend is not None and pace["monthly_pace"] > safe_to_spend:
         warning = (
             f"This pace (£{pace['monthly_pace']:.2f}/month) is more than your current "
-            f"Safe to Spend (£{safe_to_spend:.2f}) — you may need to adjust your budget "
+            f"end-of-cycle balance (£{safe_to_spend:.2f}) — you may need to adjust your budget "
             f"or extend the target date."
         )
     pace["warning"] = warning

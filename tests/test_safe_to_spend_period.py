@@ -1,7 +1,9 @@
 """
 Safe to Spend follows the selected period (owner decision 4-5 Dec 2026), with
-a "Lowest point" line in its breakdown and an "After this period" savings
-heads-up.
+an "After this period" savings heads-up. Since the owner decision of 10 Dec
+2026 the headline is the lowest point of the projected balance in that period
+(the "Lowest point" row it used to sit beside is gone; one explanatory line
+sits under the headline instead).
 
 The main fixture is the owner's Home screen: Fri 4 Dec 2026, automatic cycle
 mode, weekly pay every Friday (paid today; next 11 Dec), cycle 4 Dec - 2 Jan.
@@ -19,7 +21,8 @@ Every expected value below is worked out by hand in the comments.
     Fri 25 Dec  +422.03 pay                             991.60
     Fri  1 Jan  +422.03 pay, -52.35 Council tax       1,361.28
 
-    Safe to Spend (whole cycle) = 461.80 + 4 x 422.03 - 788.64 = 1,361.28
+    End of cycle (whole cycle) = 461.80 + 4 x 422.03 - 788.64 = 1,361.28
+    Safe to Spend (whole cycle) = the lowest point = 262.54 on 15 Dec
 """
 import re
 from datetime import date
@@ -51,10 +54,16 @@ def _home_html(app, client, today=D):
         return client.get("/").get_data(as_text=True)
 
 
-def _lowest_text(html):
-    m = re.search(r'id="safe-lowest-text"[^>]*>([^<]*)<', html)
-    assert m, "lowest point line not rendered"
+def _note(html):
+    m = re.search(r'id="safe-spending-note"[^>]*>([^<]*)<', html)
+    assert m, "explanatory line not rendered"
     return m.group(1).strip()
+
+
+def _headline(html):
+    m = re.search(r'id="safe-spending-val" class="([^"]*)"[^>]*>([^<]*)<', html)
+    assert m, "headline not rendered"
+    return m.group(2).strip(), m.group(1)
 
 
 # ── Safe to Spend follows the selected period ────────────────────────────────
@@ -62,21 +71,36 @@ def test_default_view_counts_to_the_cycle_end(app, db_conn, make_user):
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid)
     f = home_figures(app, c, today=D)
-    # No payday cut-off: all four paydays and all bills to 2 Jan count
+    # No payday cut-off: all four paydays and all bills to 2 Jan count in the
+    # rows. Owner decision 10 Dec 2026: the headline is the lowest point, 262.54
+    # on 15 Dec (see the table above); it used to be the end figure 1,361.28.
     assert (f["safe"], f["bills_left"], f["income_due"], f["eoc"]) == \
-           ("1,361.28", "788.64", "1,688.12", "1,361.28"), f
+           ("262.54", "788.64", "1,688.12", "1,361.28"), f
 
 
 def test_shorter_and_longer_selected_periods(app, db_conn, make_user):
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid)
-    # 4-11 Dec: 461.80 + 422.03 (11 Dec) - 71.29 (7 and 9 Dec) = 812.54
-    approx(_api(app, c, "2026-12-04", "2026-12-11")["safe_spending"], 812.54)
+    # Owner decision 10 Dec 2026: the headline is the lowest point; the old
+    # end figure is end_of_period_spending.
+    # 4-11 Dec: end 461.80 + 422.03 (11 Dec) - 71.29 (7 and 9 Dec) = 812.54;
+    # lowest 390.51 on 9 Dec (after Gym)
+    d = _api(app, c, "2026-12-04", "2026-12-11")
+    approx(d["end_of_period_spending"], 812.54)
+    approx(d["safe_spending"], 390.51)
     # 4 Dec - 4 Mar: 12 Fridays (11 Dec .. 26 Feb) x 422.03 = 5,064.36.
     # Bills: December 7th-22nd 736.29, January 788.64, February 788.64, and
     # Council tax on 1 Mar 52.35 = 2,365.92 (weekend shifts stay in range).
-    # 461.80 + 5,064.36 - 2,365.92 = 3,160.24
-    approx(_api(app, c, "2026-12-04", "2027-03-04")["safe_spending"], 3160.24)
+    # End: 461.80 + 5,064.36 - 2,365.92 = 3,160.24. Day by day after 1 Jan
+    # (1,361.28): 7 Jan 1,322.35 ; 8 Jan 1,744.38 ; Mon 11 Jan (Gym, from Sat 9)
+    # 1,712.02 ; 15 Jan 1,584.05 ; 18 Jan 1,559.05 ; 22 Jan 1,891.08 ;
+    # 29 Jan 2,313.11 ; 1 Feb 2,260.76 ; 5 Feb 2,682.79 ; Mon 8 Feb 2,643.86 ;
+    # 9 Feb 2,611.50 ; 12 Feb 3,033.53 ; 15 Feb 2,483.53 ; 18 Feb 2,458.53 ;
+    # 19 Feb 2,880.56 ; 22 Feb 2,790.56 ; 26 Feb 3,212.59 ; 1 Mar 3,160.24.
+    # None is below 15 Dec's 262.54, so the lowest point stays 262.54.
+    d = _api(app, c, "2026-12-04", "2027-03-04")
+    approx(d["end_of_period_spending"], 3160.24)
+    approx(d["safe_spending"], 262.54)
 
 
 # ── Lowest point ────────────────────────────────────────────────────────────
@@ -85,9 +109,10 @@ def test_lowest_point_no_dip_is_today(app, db_conn, make_user):
     acc(db_conn, uid, "Current", 500.00)
     income(db_conn, uid, "Salary", 1000.00, "Current", day=20)
     # Wed 11 Nov 2026, manual cycle 1-30 Nov: nothing goes out, so the lowest
-    # balance is today's 500.00
+    # balance is today's 500.00 (owner decision 10 Dec 2026: that is the headline)
     html = _home_html(app, c, today=date(2026, 11, 11))
-    assert _lowest_text(html) == "Lowest point: £500.00 today"
+    assert _note(html) == "Lowest point is today"
+    assert _headline(html)[0] == "£500.00"
 
 
 def test_lowest_point_dip_after_payday(app, db_conn, make_user):
@@ -95,17 +120,22 @@ def test_lowest_point_dip_after_payday(app, db_conn, make_user):
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid)
     html = _home_html(app, c)
-    assert _lowest_text(html) == "Lowest point: £262.54 on 15 Dec (after Rent)"
-    assert re.search(r'<a id="safe-lowest-row" href="#snapshot" onclick="return goToFutureBalances\(\);"', html)
+    # Owner decision 10 Dec 2026: the headline is the lowest point and the
+    # separate Lowest point row is gone
+    assert _headline(html)[0] == "£262.54"
+    assert _note(html) == "Lowest point on 15 Dec (after Rent)"
+    assert 'id="safe-lowest-row"' not in html
 
 
 def test_lowest_point_dip_above_zero_and_period_change(app, db_conn, make_user):
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid)
     # 4-11 Dec: 422.87 (7 Dec), 390.51 (9 Dec, after Gym), 812.54 (11 Dec)
-    lp = _api(app, c, "2026-12-04", "2026-12-11")["lowest_point"]
-    assert lp["text"] == "Lowest point: £390.51 on 9 Dec (after Gym)"
+    d = _api(app, c, "2026-12-04", "2026-12-11")
+    lp = d["lowest_point"]
+    assert (lp["text"], lp["headline"]) == ("Lowest point on 9 Dec (after Gym)", "£390.51")
     assert (lp["amount"], lp["date"], lp["short"]) == (390.51, "2026-12-09", False)
+    approx(d["safe_spending"], 390.51)        # owner decision 10 Dec 2026
 
 
 def test_lowest_point_reset_returns_to_the_cycle_figure(app, db_conn, make_user):
@@ -114,26 +144,32 @@ def test_lowest_point_reset_returns_to_the_cycle_figure(app, db_conn, make_user)
     _seed_screen(db_conn, uid)
     _api(app, c, "2026-12-04", "2026-12-11")
     d = _api(app, c, "2026-12-04", "2027-01-02")
-    assert d["lowest_point"]["text"] == "Lowest point: £262.54 on 15 Dec (after Rent)"
-    approx(d["safe_spending"], 1361.28)
+    assert d["lowest_point"]["text"] == "Lowest point on 15 Dec (after Rent)"
+    approx(d["safe_spending"], 262.54)          # owner decision 10 Dec 2026
+    approx(d["end_of_period_spending"], 1361.28)
 
 
 def test_lowest_point_below_zero_is_a_shortfall(app, db_conn, make_user):
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid, rent=900.00)
-    # Rent 900: 15 Dec = 812.54 - 900 = -87.46
+    # Rent 900: 15 Dec = 812.54 - 900 = -87.46 ; then 18 Dec 309.57, 22 Dec
+    # 219.57, 25 Dec 641.60, 1 Jan 1,011.28 - so -87.46 is the lowest.
+    # Owner decision 10 Dec 2026: the headline shows the shortfall in red.
     html = _home_html(app, c)
-    assert _lowest_text(html) == "Short by £87.46 on 15 Dec (after Rent)"
-    assert re.search(r'id="safe-lowest-text"[^>]*color:#dc3545', html)
-    # The headline is unchanged by the line: 461.80 + 1,688.12 - 1,138.64 = 1,011.28
-    assert home_figures(app, c, today=D)["safe"] == "1,011.28"
+    text, cls = _headline(html)
+    assert text == "Short by £87.46 on 15 Dec" and "text-danger" in cls
+    assert _note(html) == "Lowest point on 15 Dec (after Rent)"
+    # End of cycle is its own row: 461.80 + 1,688.12 - 1,138.64 = 1,011.28
+    assert home_figures(app, c, today=D)["eoc"] == "1,011.28"
 
 
-def test_lowest_point_never_changes_the_headline(app, db_conn, make_user):
+def test_lowest_point_is_the_headline(app, db_conn, make_user):
+    """Owner decision 10 Dec 2026 (this test used to require the headline to
+    stay at the end figure, 1,361.28)."""
     uid, c = make_user(cycle_mode="automatic")
     _seed_screen(db_conn, uid)
     d = _api(app, c, "2026-12-04", "2027-01-02")
-    approx(d["safe_spending"], 1361.28)
+    approx(d["safe_spending"], 262.54)
     assert d["lowest_point"]["amount"] == 262.54
 
 
@@ -153,8 +189,8 @@ def test_lowest_point_js_updates_from_api(app, db_conn, make_user):
     acc(db_conn, uid, "Current", 100.00)
     html = _home_html(app, c, today=date(2026, 11, 11))
     js = html[html.index("function _applyOverviewData"):html.index("function _getBestAccount")]
-    assert "d.lowest_point" in js and "safe-lowest-text" in js
-    assert "function goToFutureBalances" in html and "switchHomeTab('future')" in html
+    # Owner decision 10 Dec 2026: the headline and its line come from lowest_point
+    assert "_curSts = d.lowest_point" in js and "safe-spending-note" in js and "_curSts.headline" in js
 
 
 # ── "After this period" savings heads-up ─────────────────────────────────────

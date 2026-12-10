@@ -268,7 +268,9 @@ class TestPaceSuggestion:
         assert resp.status_code == 200
         pace = resp.get_json()["pace"]
         assert pace["warning"] is not None
-        assert "Safe to Spend" in pace["warning"]
+        # Owner decision 10 Dec 2026: Safe to Spend is now the lowest point; the
+        # pace is compared with the end-of-cycle figure, and the warning says so
+        assert "end-of-cycle balance" in pace["warning"]
 
     def test_pace_preview_no_warning_for_modest_pace(self, auth_client, db_conn, test_user, test_account):
         db_conn.execute("UPDATE accounts SET balance = ? WHERE id = ?", (5000.0, test_account["id"]))
