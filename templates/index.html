@@ -1467,12 +1467,6 @@ let amountsVisible = false;
 })();
 
 // Home tab switcher
-function goToFutureBalances() {
-  switchHomeTab('future');
-  var el = document.getElementById('snapshot');
-  if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-  return false;
-}
 function switchHomeTab(tab) {
   var isOverview = tab === 'overview';
   document.getElementById('tabOverview').style.display = isOverview ? '' : 'none';
