@@ -83,7 +83,7 @@ def test_dip_below_zero_today_reads_short_by_today(app, db_conn, make_user):
     acc(db_conn, uid, "Current", -20.00)
     # Overdrawn today, nothing coming: lowest -20.00 today
     d = _api(app, c, "2026-11-11", "2026-11-30", today=TODAY)
-    assert (d["lowest_point"]["headline"], d["lowest_point"]["text"]) == ("Short by £20.00 today", "Lowest point is today")
+    assert (d["lowest_point"]["headline"], d["lowest_point"]["text"]) == ("Short by £20.00 today", "Nothing dips lower than today.")
 
 
 def test_dip_after_payday(app, db_conn, make_user):
@@ -197,7 +197,7 @@ def test_owner_screen_reducing_and_later_lists(app, db_conn, make_user):
     # 461.80 + 422.03 - 621.29 = 262.54
     tile = _tile_bills(html)
     assert "Reducing Safe to Spend (to 15 Dec)" in tile
-    later = tile[tile.index("Later in this period"):]
+    later = tile[tile.index("Covered by pay arriving first"):]
     assert [n for n in ("Phone", "Energy", "Council tax") if f"{n} <span" in later] == ["Phone", "Energy", "Council tax"]
     assert "Rent <span" not in later
 

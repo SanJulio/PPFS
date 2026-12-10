@@ -643,7 +643,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
         {% set _tsts = overview.safe_to_spend %}
         {# Owner decision 10 Dec 2026: "Reducing Safe to Spend" = what moves the
            balance from today to the lowest point (bills out, income in); the rest
-           of the period's spending bills are "Later in this period". #}
+           of the period's spending bills are "Covered by pay arriving first". #}
         {% if _tsts %}
         {% set _reducing = (_tsts.income + _tsts.bills) | sort(attribute='date') %}
         {% set later_bills = spending_bills | selectattr('due_date', 'gt', _tsts.date) | list %}
@@ -680,7 +680,7 @@ var ADJ_BALANCES = JSON.parse(document.getElementById('adj-balances-json').textC
         {% endfor %}
         {% endif %}
         {% if later_bills %}
-        <div class="small fw-semibold text-muted mt-2 mb-1">{% if _tsts %}Later in this period{% else %}Reducing Safe to Spend{% endif %}</div>
+        <div class="small fw-semibold text-muted mt-2 mb-1">{% if _tsts %}Covered by pay arriving first{% else %}Reducing Safe to Spend{% endif %}</div>
         {% for b in later_bills %}
         {% if b.type == 'event' %}
         <a href="/forecast?date={{ b.due_date }}" class="d-flex justify-content-between small py-1 border-bottom text-decoration-none" style="color:inherit;" title="See this event's impact on your forecast">
@@ -2232,7 +2232,7 @@ function _applyOverviewData(d, start, end) {
         _html += _reducing.map(_renderReducingRow).join('');
       }
       if (_laterItems.length) {
-        _html += '<div class="small fw-semibold text-muted mt-2 mb-1">' + (_curSts ? 'Later in this period' : 'Reducing Safe to Spend') + '</div>';
+        _html += '<div class="small fw-semibold text-muted mt-2 mb-1">' + (_curSts ? 'Covered by pay arriving first' : 'Reducing Safe to Spend') + '</div>';
         _html += _laterItems.map(function(b) { return _renderBillRow(b, false); }).join('');
       }
       if (_saveItems.length) {
@@ -2609,7 +2609,7 @@ function openBillBreakdown() {
       }).join('');
       html += _sumRow('Safe to Spend', _curSts.amount, 'sts-total-row', true);
       if (laterItems.length) {
-        html += _hdr('Later in this period', 14);
+        html += _hdr('Covered by pay arriving first', 14);
         html += laterItems.map(function(b) { return _renderRow(b, false); }).join('');
       }
     } else if (spendItems.length) {

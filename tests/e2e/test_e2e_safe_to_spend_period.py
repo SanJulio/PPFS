@@ -198,12 +198,12 @@ def test_breakdown_popups(live_server, browser, screen_user, viewport):
     assert sts["balance"] == ["Balance today £461.80"]
     assert _sorted(sts["items"]) == CYCLE_REDUCING
     assert sts["total"] == ["Safe to Spend £262.54"]
-    later = sts["text"][sts["text"].index("Later in this period"):]
+    later = sts["text"][sts["text"].index("Covered by pay arriving first"):]
     assert all(n in later for n in ("Phone", "Energy", "Council tax")) and "Rent" not in later
     assert week_sts["balance"] == ["Balance today £461.80"]
     assert _sorted(week_sts["items"]) == WEEK_REDUCING
     assert week_sts["total"] == ["Safe to Spend £390.51"]
-    assert "Later in this period" not in week_sts["text"]
+    assert "Covered by pay arriving first" not in week_sts["text"]
     title, items, total = popups["income"]
     assert title == "Income still due"
     assert items.count("Wages") == 4               # 11, 18, 25 Dec and 1 Jan

@@ -111,7 +111,7 @@ def test_lowest_point_no_dip_is_today(app, db_conn, make_user):
     # Wed 11 Nov 2026, manual cycle 1-30 Nov: nothing goes out, so the lowest
     # balance is today's 500.00 (owner decision 10 Dec 2026: that is the headline)
     html = _home_html(app, c, today=date(2026, 11, 11))
-    assert _note(html) == "Lowest point is today"
+    assert _note(html) == "Nothing dips lower than today."
     assert _headline(html)[0] == "£500.00"
 
 

@@ -1434,6 +1434,12 @@ def calculate_financial_overview(accounts, period_end=None, safe_boundary=None, 
             # failed): never show more than is available now
             safe_spending = round(min(spending_balance, end_of_period_spending), 2)
         shortfall = round(max(0.0, -safe_spending), 2)
+        # Lowest point today but outgoings still due later in the period (the
+        # card's "Covered by pay arriving first" list): say why they don't
+        # lower it, so they don't read as "not counted". Wording only.
+        if safe_to_spend is not None and safe_to_spend["is_today"] and any(
+                b.get("account_type") in ("current", "cash") for b in future_bills_list):
+            safe_to_spend["text"] = "Nothing dips lower than today. Your pay arrives before these bills."
 
     return {
         "spending_balance": spending_balance,
@@ -4080,7 +4086,7 @@ def _lowest_spending_point(user_id, period_end):
     label = f"{low_day.day} {low_day.strftime('%b')}"
     after = f" (after {item})" if item else ""
     if low_day == today:
-        text = "Lowest point is today"
+        text = "Nothing dips lower than today."
     else:
         text = f"Lowest point on {label}{after}"
     if low < 0:
